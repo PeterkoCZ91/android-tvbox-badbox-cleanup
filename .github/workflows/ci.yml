@@ -1,0 +1,17 @@
+name: ci
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell syntax and shellcheck
+        run: |
+          for f in tools/*.sh tools/*.template; do bash -n "$f"; done
+          shellcheck tools/*.sh
+      - name: Python
+        run: |
+          python3 -m py_compile tools/*.py tests/*.py
+          python3 -m unittest discover -s tests -v

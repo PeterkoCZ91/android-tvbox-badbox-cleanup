@@ -65,7 +65,7 @@ Every external project, report, and reference this guide draws on. Threat-intel 
 - **The Hacker News — Pandora / malicious firmware updates on Android TV boxes** —
   https://thehackernews.com/2023/09/pandora-malware-targets-android-tv.html — same
   firmware-channel context.
-- **desktopecho/t95-h616-malware** — https://github.com/desktopecho/t95-h616-malware — the
+- **DesktopECHO/T95-H616-Malware** — https://github.com/DesktopECHO/T95-H616-Malware — the
   community teardown of the **CoreJava** loader (`/data/system/Corejava`, system_server
   injection) on T95/BadBox-class boxes; basis for identifying that dropper here.
 - **QiAnXin XLab — "Kimwolf" / cheap-Android-box botnet research** —
@@ -77,6 +77,46 @@ Every external project, report, and reference this guide draws on. Threat-intel 
 - **Krebs on Security — residential proxies / badbox ecosystem** —
   https://krebsonsecurity.com — further residential-proxy and cheap-TV-box ecosystem
   context (e.g. BadBox takedown coverage).
+
+## BADBOX loader in libandroid_runtime.so (README §7, `IOC.md`)
+
+- **HUMAN Satori — "Trojans All the Way Down: BADBOX and PEACHPIT"** —
+  https://www.humansecurity.com/hubfs/HUMAN_Report_BADBOX-and-PEACHPIT.pdf — the modified
+  `libandroid_runtime.so` and its decrypted "Cutecode" strings, `com.jar` as the entry point
+  that contacts `cbphe[.]com`, `cbpheback[.]com` as the follow-up C2, `/data/system/Corejava`,
+  the second-stage packages, and the C2 appendix (`cbphe`, `cbpheback`, `ycxrl`, `dcylog`
+  = BADBOX; `flyermobi` = PEACHPIT).
+- **Kaspersky Securelist — Keenadu Android backdoor** —
+  https://securelist.com/keenadu-android-backdoor/118913/ — a firmware backdoor whose
+  `println_native` "differed from the legitimate version by the call of a single
+  function"; links Keenadu with BADBOX, Triada and Vo1d. Same hook point as here.
+- **Trend Micro — Lemon Group** —
+  https://www.trendmicro.com/en_us/research/23/e/lemon-group-cybercriminal-businesses-built-on-preinfected-devices.html
+  — a tampered `libandroid_runtime.so` with code injected into `println_native` that loads a
+  downloader into zygote; Guerrilla malware whose main plugin is called "Sloth".
+- **Malwarebytes — preinstalled malware on a T95 TV box** —
+  https://www.malwarebytes.com/blog/news/2023/01/preinstalled-malware-infested-t95-tv-box-from-amazon
+  — report on a T95 TV box sold with malware preinstalled in its firmware (2023).
+- **HackTricks — firmware-level zygote backdoor via libandroid_runtime** —
+  https://hacktricks.wiki/en/mobile-pentesting/android-app-pentesting/firmware-level-zygote-backdoor-libandroid_runtime.html
+  — generic write-up of the technique (a zygote dependency library that loads code into
+  every app).
+- **maximilian-sh/hy350max-badbox-removal** —
+  https://github.com/maximilian-sh/hy350max-badbox-removal — a reproducible BADBOX 2.0
+  removal recipe and IOCs for a different device (Magcubic HY350 Max projector, Allwinner
+  H726, Android 14); useful comparison, not applicable as-is to Amlogic S4 boxes.
+- The T95 CoreJava teardown (DesktopECHO/T95-H616-Malware) is listed above under threat intel.
+
+## CoreELEC on S905W2 (network/DTB notes)
+
+- **CoreELEC forum — Amlogic-ne 21.0 Omega discussion** —
+  https://discourse.coreelec.org/t/coreelec-21-0-omega-alpha1-amlogic-ne-discussion/21472 —
+  S905W2 DTB variants and nightly advice.
+- **CoreELEC forum — Kinhank G1 thread** — https://discourse.coreelec.org/t/kinhank-g1/50905 —
+  report of a box whose Ethernet never appeared under CoreELEC with any DTB; `dmesg | grep eth` check.
+- **LibreELEC forum — A95X F3 (S905W2)** —
+  https://forum.libreelec.tv/thread/25128-a95x-f3-amlogic-s905w2/ — S4 upstream status,
+  Ethernet OK / Wi-Fi+BT not on a generic S905W2 DTB.
 
 ## Dropper-channel endpoints identified by static APK analysis (threat intel, blockable)
 

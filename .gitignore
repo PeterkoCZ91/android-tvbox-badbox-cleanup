@@ -1,0 +1,37 @@
+# Never commit device images, libraries, payloads or backups.
+# This repo is documentation + small scripts only.
+*.so
+*.so.*
+*.img
+*.img.gz
+*.img.xz
+*.dex
+*.odex
+*.vdex
+*.oat
+*.jar
+*.apk
+*.bin
+*.pcap
+*.pcapng
+*.tar
+*.tar.*
+*.zip
+*.7z
+*.bak
+*.orig
+backup/
+backups/
+zaloha*/
+dump/
+dumps/
+memdump/
+payload/
+partitions/
+
+# local working copies
+stazeno/
+
+# Python
+__pycache__/
+*.pyc

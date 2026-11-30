@@ -4,10 +4,13 @@ A field guide drawn from one real incident: two no-name Android TV boxes on a ho
 LAN turned into botnet members, saturating the uplink. This document covers how such
 boxes get infected, how to spot and fingerprint one on your network, how to isolate it
 without re-infecting your LAN, how to do read-only forensics and reach attribution, and
-how one box (Amlogic S905W2 / AP201) was taken off Android and moved to Debian Linux.
+how one box (Amlogic S905W2 / AP201) was taken off Android and moved to Debian Linux, and
+how the BADBOX loader hidden in the ROM's `libandroid_runtime.so` was later found and
+neutralised in place, with the bootloader still locked and without reflashing (§7).
 
-**Documentation only.** Every command is a template with placeholders. Nothing here
-scans or touches a device or network for you. Only operate on hardware and networks you
+**Documentation first.** Every command is a template with placeholders. Nothing here
+scans or touches a device or network for you; the few helper scripts in `tools/` (§7.9)
+only run when you start them, against a box you name. Only operate on hardware and networks you
 own. See the safety and legal note at the end.
 
 Legend used throughout:
@@ -233,8 +236,11 @@ ThreatFox, confidence 100). [E]
 **What stayed in the ROM** — not the bot payload itself, but the *dropper channels* that
 fetch it [V]:
 - **CoreJava loader** — directory `/data/system/Corejava` (`e.l` + `node/`), held open by
-  `system_server` from boot; family T95/BadBox. The obfuscated loader class could not be
-  located inside `system_server`. [V presence; loader code not found]
+  `system_server` from boot; family T95/BadBox. In this first pass the obfuscated loader
+  could not be located. **Later located (§7):** it is the BADBOX loader compiled into
+  `/system/lib/libandroid_runtime.so` (an XOR-encrypted DEX exported as `dexData`, started
+  from a hook in `Log.println_native`); `Corejava` is only its plugin directory.
+  [V presence; loader §7]
 - **`Arron_Service`** (`com.android.service`) + **`Arron_TimeServer`** (`com.android.timeserver`)
   — silent APK installer + OTA-firmware installer with a persistent watchdog; C2
   `mo03.hdiptv.live:2052`, `pdl.toptvpad.com:2052`, `162.254.205[.]113:2052`. [V]
@@ -257,12 +263,17 @@ fetch it [V]:
   `/data` stage and *unlocked network ADB* (removed Katana's 5555 lock). The dropper
   channels in `/system` came back on boot.
 - **Disabling/uninstalling apps for user 0** (`pm disable-user`, `pm uninstall -k --user 0`)
-  neutralizes *running* droppers but leaves them in the read-only ROM, and could not
-  locate the obfuscated CoreJava loader. The Android install therefore **stays
-  untrusted.** [V]
+  neutralizes *running* droppers but leaves them in the read-only ROM, and does not touch
+  the BADBOX loader, which lives in `libandroid_runtime.so` and runs inside zygote and
+  every app. Locking `Corejava` stops only its plugins. [V]
 - **Reflashing stock vendor firmware is not a clean path** — the vendor image is itself
   backdoored (test-keys, permissive SELinux, forced-FOTA, Arron_* present). [V]
 - **What actually works: replace the OS** (Linux, §5) or retire the box. [V conclusion]
+- **If the box must stay on Android:** neutralise the BADBOX loader in place with a 4-byte
+  patch, bind-mounted after every boot from a vendor init hook (§7). It works with a
+  locked bootloader and survives factory reset, but it removes one loader only; the other
+  ROM droppers above still need the cleanup below, and the install stays less trusted than
+  Linux. [V on two builds]
 
 A minimal (incomplete) cleanup that was actually run, for reference:
 
@@ -275,6 +286,7 @@ for p in com.android.timeserver com.android.service com.abupdate.fota_demo_iot \
   $A shell pm disable-user --user 0 $p ; $A shell pm uninstall -k --user 0 $p
 done
 # CoreJava: replace the dir with a chmod-000 file so the loader can't recreate node/
+# (stops the plugins only; the core payload from libandroid_runtime.so keeps running, §7)
 $A shell su 0 sh -c 'rm -rf /data/system/Corejava && touch /data/system/Corejava && chmod 000 /data/system/Corejava'
 ```
 
@@ -447,6 +459,34 @@ Default root SSH-by-password is on out of the box. Wi-Fi (`aml_w1`) likely won't
 mainline — treat that as a feature (the box can't rejoin a saved SSID) and never enter the
 SSID passphrase into Linux. [V/B]
 
+### 5.11 Alternative: CoreELEC (Kodi appliance) on SD — and why the network may be dead
+
+Instead of Debian you can run the official CoreELEC `Amlogic-ne` Generic image from SD
+(copy the box's DTB from `device_trees/` to `dtb.img` in the FAT partition; for this board
+`s4_s905w2_4g.dtb`, the same one X98 S500 owners use). Kodi boots and is usable offline.
+What we hit, so you don't repeat it: [V]
+
+- **No network at all.** Kodi → Settings → CoreELEC → Connections was **empty**: the
+  kernel registered no network interface (no `eth0`, no `wlan0`), although the switch port
+  LED was lit (PHY powered, MAC driver not bound). With no interface a static IP is moot —
+  check that screen *first*, before configuring anything.
+- **Other DTBs from the same S4 family didn't help.** `s4_s905y4_4g` → still no
+  interface; `s4_s905y4_khadas_vim1s` → box did not boot from the card at all (restore the
+  original `dtb.img` from a backup; always hash-verify the card after writing).
+- **Android "warm-up" then `reboot update`** (reported for other SoCs: Ethernet appears
+  only after Android has initialised the PHY) — not reproducible here; also impractical,
+  because ADB ports on an infected box may not accept connections or reset on every boot.
+- **Wi-Fi (RTL8822BS) generally doesn't work in CoreELEC.** Forum reports for S905W2 boxes
+  say Ethernet works and Wi-Fi/BT don't, which is the opposite of what we saw — so assume
+  the on-board Ethernet may be unsupported/unpopulated on your revision.
+- **What to do instead:** plug in a **USB Ethernet adapter** (RTL8152 / AX88179 class).
+  CoreELEC enumerates it without a DTB change; it is the only fix that doesn't depend on
+  the board. To prove the cause, read the kernel log (`dmesg | grep -iE 'eth|dwmac'` —
+  a working NIC prints `meson8b-dwmac … eth0`); that needs a shell, so enable SSH in
+  CoreELEC first (default `root`/`coreelec`, change it immediately) or use a serial console.
+- Practical: an SD card in a Windows PC shows only the FAT partition (label `COREELEC`) —
+  enough to swap `dtb.img`, nothing else. The card must stay in the box permanently.
+
 ---
 
 ## 6. Lessons learned / gotchas
@@ -471,10 +511,300 @@ SSID passphrase into Linux. [V/B]
 - **Match the power-supply voltage** — USB-PD >5 V destroys a 5 V box.
 - **Hash-verify every image** before and after writing; readback by the infected device is
   assurance, not proof.
+- **Cheapest test first.** Before swapping DTBs, check that the OS sees a network
+  interface at all (CoreELEC: Settings → CoreELEC → Connections; Linux: `ip -br link`).
+  An empty list means a driver/board problem — try a USB Ethernet adapter before anything else.
+- **When grep finds nothing, look at memory, not files.** Encrypted loaders leave no
+  strings; attribute the traffic to a UID/process at runtime, look for
+  `[anon:dalvik-DEX data]` in `/proc/<zygote>/maps`, dump it, and match its size/bytes
+  back to a library (§7.1).
+- **Patch the call, not the payload.** NOP the 4-byte trigger; corrupting the encrypted
+  blob can crash zygote (§7.3).
+- **Test a framework-level patch with a bind mount and a rebooting watchdog, and wake the
+  box first** — a restart in standby left one box offline until a power cycle (§7.4).
 
 ---
 
-## 7. Safety and legal note
+## 7. Neutralising the BADBOX loader in libandroid_runtime.so without reflashing
+
+This is the in-place alternative to §5: it stops the BADBOX core payload on the box's own
+Android, with the **bootloader still locked**, no reflash and nothing written to `/system`.
+It was done on two A95X F3 Air II units (Amlogic S905W2 / s4 / AP201, Android 11,
+32-bit userspace) running two different firmware builds, and each was verified across
+reboots. [V] Linux (§5) or retiring the box is still the cleaner end state; this removes one
+loader, not every backdoor in the ROM (§7.7).
+
+Helper scripts are in [`tools/`](tools/) (§7.9); the indicators are in [`IOC.md`](IOC.md).
+
+### 7.1 How the loader was found when grep found nothing
+
+The October analysis (§4.2) found only the side effects: a `/data/system/Corejava`
+directory held open by `system_server`. Grepping `/system`, `/vendor`, `/product`,
+`/data/app` and `/data/dalvik-cache` for `cbphe`, `sloth` or `com/jar` found nothing, and
+the framework jars contained no foreign classes. Every string is encrypted. What worked
+was attribution **at runtime**, followed by a byte-level match: [V]
+
+1. **Which process talks to the C2?** On the box, temporarily count packets per UID with
+   `iptables -m owner`. With a DNS sinkhole that answers `0.0.0.0`, every `A? cbphe.com`
+   was followed within ~10 ms by a `SYN` to `127.0.0.1:80` from **UID 1000**. The DNS query
+   itself shows up as UID 0 because netd resolves on the process's behalf.
+   ```bash
+   rsh() { adb -s <box-ip>:5555 shell "su 0 sh -c '$1'"; }   # or plain `shell "$1"` with root adbd
+   rsh 'iptables -N CBL; iptables -I OUTPUT 1 -j CBL; for u in 0 1000; do iptables -A CBL -m owner --uid-owner $u -p tcp --syn -d 127.0.0.1 --dport 80; done'
+   rsh 'iptables -L CBL -v -n'                                         # later: read counters
+   rsh 'iptables -D OUTPUT -j CBL; iptables -F CBL; iptables -X CBL'   # remove afterwards
+   ```
+2. **Which code in UID 1000?** StrictMode writes `system_server_strictmode` entries to
+   dropbox. Their timestamps matched the sinkhole log exactly, and the stack traces named
+   the code: `UntaggedSocketViolation` in `com.jar.c.e.a(UrlHttpConnection.java)` ←
+   `com.jar.c.b.doInBackground(NetConnectTask.java)`, an HTTP POST from `system_server`.
+   ```bash
+   adb -s <box-ip>:5555 shell dumpsys dropbox --print system_server_strictmode | grep -A15 UntaggedSocket
+   ```
+   `logcat` agreed: `system_server` read `/sys/class/net/eth0/address` (the MAC as a
+   fingerprint) at the start of every burst. `/data/system/shared_prefs/open_preference.xml`
+   held `slothRegisterStatus` / `slothLogReportStatus`, which showed that registration was
+   failing behind the sinkhole.
+3. **Where does that code live?** It is not in any APK or jar. In `/proc/<pid>/maps`,
+   **zygote** and `system_server` each had two anonymous mappings named
+   `[anon:dalvik-DEX data]` (2 × 0x2a000 B). This is a DEX loaded from memory, inherited by
+   every process zygote forks.
+   ```bash
+   rsh 'grep "dalvik-DEX data" /proc/$(pidof zygote)/maps'
+   # dump one mapping (start/end from the line above), offline analysis only
+   adb -s <box-ip>:5555 exec-out "su 0 dd if=/proc/<pid>/mem bs=4096 skip=$((0x<start>/4096)) count=$(((0x<end>-0x<start>)/4096))" > dexdata.bin
+   ```
+4. **Match the dump to a file.** The dump starts with a normal `dex\n035` header, and its
+   `file_size` field gives the payload's exact length (169 364 B). Searching for its plain
+   bytes fails because the copy on disk is encrypted. Look instead for a blob of exactly that
+   size in the libraries every zygote child maps. `nm -D -S libandroid_runtime.so` lists an
+   **exported `dexData` of 0x29594 = 169 364 bytes** in `.data`, and XOR with `0x2f`
+   reproduces the dump byte for byte. AOSP's `libandroid_runtime.so` has no such symbol.
+
+### 7.2 Mechanism
+
+Static analysis of the copied library, with the loader's strings decrypted by XOR against
+the 5-byte key `{1,2,3,4,5}`: [V unless marked]
+
+- `libandroid_runtime.so` carries the **encrypted DEX** (`dexData`, XOR `0x2f`) and about
+  5 kB of extra native code. The code's exports pose as liblog API or use one- and
+  two-letter mangled names (`__android_log_buf_read`, `_Z1x`, `_Z2zz…`, `_Z3ooa…`,
+  `_Z8CutecodePcPi`, …). The extra code is linked through regular PLT entries, so it was
+  **compiled into the ROM build**. It is not a later binary patch. The build is OEM-infected.
+- **Trigger:** `android_util_Log_println_native`, the JNI behind every Java `Log.println*`,
+  contains one injected `blx __android_log_buf_read` immediately before the genuine
+  `blx __android_log_buf_write@LIBLOG`. AOSP has nothing there. The fake
+  `__android_log_buf_read` is defined in this same library. It acts only on a process's
+  main thread (`getpid() == gettid()`), keeps its state in `.bss`, and does the following:
+  - **first call, in zygote:** decrypts `dexData` in place, wraps it in a `ByteBuffer` →
+    `dalvik.system.DexFile` (in-memory, SDK ≥ 29 constructor) →
+    `com.jar.coreloader.CoreClassLoader`, loads `com.jar.api.Native` and registers its
+    native methods `ooa(String)` (load a plugin file into an in-memory `DexFile`) and
+    `oob(int)`. The two `dalvik-DEX data` mappings that every fork inherits come from this.
+  - **in every forked process** (stored zygote PID ≠ `getpid()`): calls
+    `com.jar.app.Main.main()`. The payload therefore starts in every app and in
+    `system_server`. Only `system_server` does the network registration. [A: the
+    fork/zygote branch split comes from static analysis, not from tracing]
+  - for SDK < 26 (not used here) it would write
+    `/data/dalvik-cache/<isa>/system@framework@xlogd.jar@classes.jar` and load it with
+    `DexClassLoader`. That path is stored as a **plain** string and makes a good IOC.
+- **Plugins:** the Java payload reads `/data/system/Corejava` (`e.l`, `node/`) through
+  `Native.ooa()`. `com.jar.data.PluginConfig` / `PluginTask` drive it. The older
+  Corejava lock (§4.3) stops **only the plugins**. The core payload from `dexData` kept
+  running and kept calling `cbphe.com` about every 30 minutes, after a burst of 4 tries at
+  20 s intervals some 3 minutes after boot.
+
+This matches the public descriptions: [E, see `SOURCES.md`]
+- **HUMAN (BADBOX & PEACHPIT)** found a modified `libandroid_runtime.so` and decrypted its
+  "Cutecode" strings (the same `Cutecode` export is in these libraries). It describes
+  `com.jar` as the main entry point that contacts `cbphe[.]com`, with `cbpheback[.]com` as
+  the follow-up C2, and `/data/system/Corejava` as the backdoor's working directory.
+- **Trend Micro (Lemon Group / Guerrilla)** describes a tampered `libandroid_runtime.so`
+  with code injected into `println_native` that loads a downloader into zygote, and a main
+  plugin called "Sloth" (cf. `com.log.sloth.*` and the `sloth*` prefs keys here).
+- **Kaspersky (Keenadu)** describes a `println_native` that differs from AOSP "by the call
+  of a single function", and links Keenadu with BADBOX, Triada and Vo1d.
+
+### 7.3 The fix: four bytes of NOP
+
+Replace the 4-byte Thumb-2 `blx __android_log_buf_read` with **`00 bf 00 bf`** (two Thumb
+`nop`s). The caller ignores the return value (the next instruction is `mov r0, r6`), so
+`Log.println_native` keeps logging normally, and the loader is simply never entered. With
+no decrypted `dexData`, no `CoreClassLoader` and no `Main.main()`, zygote and every app
+come up clean. [V]
+
+Why not patch `dexData` instead? Zeroing or scrambling the payload still runs the loader.
+`DexFile` then throws inside native code that does not handle the exception, **in zygote**,
+and the likely result is a boot loop. Patching the call site is the minimal, semantically
+clean change. An untested equivalent is to make the fake function return at once
+(`70 47` = `bx lr` at its first instruction).
+
+The offset differs per build. Find it offline with
+`tools/find_badbox_trigger.py` (§7.9) and do not reuse numbers from this page unless your
+library's SHA-256 matches the table in §7.8.
+
+### 7.4 Safe test first: bind mount + zygote restart, with a watchdog
+
+`/system` is read-only and verity-protected, but a **bind mount** can lay a patched copy
+over `/system/lib/libandroid_runtime.so` until the next reboot. Restarting zygote
+(`setprop ctl.restart zygote`) restarts the whole Java framework on the patched copy, and
+a reboot restores the original, so a bad patch cannot brick the box. [V]
+
+`tools/test_patch_watchdog.sh` automates this. It wakes the box, starts logcat,
+bind-mounts the patched copy (SELinux label `u:object_r:system_lib_file:s0`), restarts
+zygote, and waits up to 150 s for a **new** `system_server`, the `activity` service and
+(optionally) a ping to your gateway. If they do not come back stable, it **reboots**. On
+the verified boxes the framework was back in ~50 s, with **0 of 249 processes** carrying a
+`dalvik-DEX data` mapping, the launcher and apps working, and no `FATAL` in logcat. [V]
+
+> **Wake the box first.** The first attempt was run with the box in standby (TV off via
+> HDMI-CEC) and without a watchdog. The framework never came back to the network, left no
+> tombstone, and the box needed a power cycle. With `input keyevent KEYCODE_WAKEUP` first
+> and the watchdog in place, every later run succeeded. [V; root cause unknown]
+
+### 7.5 Making it persistent with a locked bootloader
+
+Both boxes: `ro.boot.flash.locked=1`, `ro.boot.verifiedbootstate=green`, A/B slots and a
+dynamic `super` partition. Remounting `/system` read-write and `disable-verity` are
+therefore unavailable, and an unlocked bootloader would wipe userdata and weaken AVB. [V]
+
+The way in came from the vendor's own init scripts. `/vendor/etc/init/hw/init.amlogic.rc`
+declares a **root service whose script does not exist on the image** and starts it once
+boot completes:
+
+```
+service factoryreset /mnt/vendor/tee/factoryreset.sh
+...
+on property:sys.boot_completed=1
+    start factoryreset
+```
+
+`/mnt/vendor/tee` is a small **read-write ext4 partition outside dm-verity**, so a script
+placed there runs as root after every boot. [V on both builds; check your own
+`/vendor/etc/init/hw/*.rc` — on the same builds `init.ap201.rc` names
+`/mnt/vendor/param/factoryreset.sh` instead]
+
+`tools/factoryreset.sh.template` is the generalised script. Deploy it with the patched
+library (`lar.so`) next to it. After `boot_completed` it:
+
+- runs **once per boot** (marker in `/dev`, a tmpfs);
+- **self-disables**: before acting it creates `attempt`. If the marker is still there on
+  the next boot, the previous run never finished, so the script renames
+  `lar.so` → `lar.so.disabled` and does nothing;
+- checks the **SHA-256 of the original library** (if an OTA changed it, it does nothing)
+  **and of the patched copy**;
+- wakes the box, bind-mounts, restarts zygote, and waits for a new, stable
+  `system_server`. On failure it **reboots**, and the next boot disables the patch;
+- logs to `/mnt/vendor/tee/patch.log`.
+
+The `tee` partition is not userdata, so **a factory reset does not remove the patch**
+(nor does it remove the infection; see §4.3). To turn it off:
+`mount -o remount,rw /mnt/vendor/tee; rm /mnt/vendor/tee/lar.so`, then reboot. [V]
+
+### 7.6 Verification
+
+After each of two reboots per box: [V]
+
+- the framework returned ~25 s after `boot_completed`;
+- **0 processes** with `[anon:dalvik-DEX data]` (0/249 and 0/260; previously zygote and
+  `system_server` had 2 each and every app inherited them);
+- the launcher and streaming apps start and play; no `FATAL` in logcat;
+- **C2 attempts stop**: on the quarantined box a ~5 min live capture showed only Google
+  Play services on 443 and **no `cbphe.com` query**. Watch the sinkhole for a few days
+  before calling it done. A short window, or a box in standby, is weak evidence.
+
+`tools/detect.sh <box-ip>` prints all of this read-only: DEX mappings in zygote and
+`system_server`, the process count, Corejava, `open_preference.xml` keys (never the uuid
+value), the library hash and bind mount, the `factoryreset` hook and `/mnt/vendor/tee`.
+
+### 7.7 Limits, risks, and the backup you take first
+
+- **Back up first.** Before any change, copy every partition except `userdata` and verify
+  the copies:
+  ```bash
+  A="adb -s <box-ip>:5555"
+  $A shell su 0 ls -l /dev/block/by-name/
+  for p in <partition list without userdata>; do
+    $A exec-out "su 0 dd if=/dev/block/by-name/$p bs=4M" > "$p.img"
+    [ "$(sha256sum < "$p.img" | cut -d' ' -f1)" = \
+      "$($A shell su 0 sha256sum /dev/block/by-name/$p | cut -d' ' -f1)" ] || echo "MISMATCH $p"
+  done
+  ```
+  Keep the images off the box and out of any git repo (see `.gitignore`).
+- **Other builds use other offsets.** Never copy an offset or a patched library from one
+  build to another. Run `find_badbox_trigger.py` on your own copy and check both hashes.
+- **An OTA replaces the library.** The script then sees a different original hash and does
+  nothing, so the box is infected again until you redo §7.3–7.5 for the new build.
+  Keep FOTA/OTA disabled (§4.3).
+- **This removes one loader.** The other ROM backdoors (`Arron_Service` /
+  `Arron_TimeServer` silent installers, Abupdate FOTA, CetusPlay, vendor app installers) and
+  open root ADB on 5555 need separate handling (§4.3, §3). The Android install stays
+  **less trusted** than Linux (§5).
+- **`/mnt/vendor/tee` is OP-TEE secure storage.** Add only your two files. Never delete,
+  rename or "clean up" anything else there (DRM keys and similar data may live there).
+  Remount it read-write only for the copy.
+- **Payload variants.** A future BADBOX build could add a second trigger or check its own
+  integrity. That is why the script verifies the result (DEX mappings = 0) and the
+  checklist in §7.6 matters more than the patch.
+
+### 7.8 Verified builds
+
+| Build | `libandroid_runtime.so` SHA-256 (original) | Size | Trigger file offset | Original bytes | Patched SHA-256 |
+|---|---|---|---|---|---|
+| Field unit 1 (A95X F3 Air II) | `fc60d539907e0e41bcb0ec9ddd3b09e93357f0807c61405d3ff17c0d7d2bd259` | 1 401 896 | `0x67ed4` | `9f f0 2c ed` | `ef0839ec57b2e0fb87bbc7268b7f22157f67fa40c3a067205cbd736d3b9b1d44` |
+| `eng.lsh.20240307.144524` (A95X F3 Air II); identical to the lib in stock `A95XW2_2022-05-16` | `bb52d2278dcee4cb5a0ffc096ea5bdb6290a0c427b9760f402ba61c873ed6e21` | 1 401 268 | `0x67e24` | `9f f0 9c ec` | `b452176e4d8bb42398d5538c7c65ea5fee959e956bd6030e5f838ecdbff1d83d` |
+
+Both carry the **same payload**: `dexData` decrypted with XOR `0x2f` is a DEX v035 of
+169 364 B, SHA-256 `422a6ec84ea74a33bd1f8ece32b7c3ddd554d82703d8a65045cd5309a9869516`. [V]
+The stock vendor image is therefore infected too, so reflashing it is no cure (§4.3).
+
+### 7.9 Tools
+
+All tools are **for your own devices only and come without warranty. Back up the
+partitions first (§7.7).**
+
+| File | What it does |
+|---|---|
+| [`tools/find_badbox_trigger.py`](tools/find_badbox_trigger.py) | Offline, pure Python 3. Parses the ELF, finds `dexData` (and checks that it decrypts to a DEX), resolves the PLT stubs of `__android_log_buf_read` / `__android_log_buf_write` from `.rel.plt` + `.dynsym`, and finds the `blx` → `blx` pair. Prints the file offset and original bytes; `--write-patched OUT` writes the `00 bf 00 bf` copy and prints `ORIG_SHA` / `PATCH_SHA` for the template. Without `dexData` it reports that the library does not look infected. |
+| [`tools/detect.sh`](tools/detect.sh) | Read-only check over `adb` (root adbd, or `ROOT=su` for `su 0 sh -c`). |
+| [`tools/test_patch_watchdog.sh`](tools/test_patch_watchdog.sh) | One-shot test on the box: bind mount + zygote restart + watchdog that reboots on failure (`GW=<gateway-ip>` for the ping check). |
+| [`tools/factoryreset.sh.template`](tools/factoryreset.sh.template) | Persistent, self-disabling version for `/mnt/vendor/tee` (fill in `__ORIG_SHA__` / `__PATCH_SHA__`). |
+| [`tests/test_find_badbox_trigger.py`](tests/test_find_badbox_trigger.py) | `python3 -m unittest discover -s tests`. Decoder tests need no binaries; set `BADBOX_LIB_DIR` to a folder holding your copies of the two libraries above to run the end-to-end checks. |
+
+```bash
+adb -s <box-ip>:5555 exec-out "su 0 cat /system/lib/libandroid_runtime.so" > lar-orig.so
+python3 tools/find_badbox_trigger.py lar-orig.so --write-patched lar.so
+# → file offset 0x67e24, original bytes 9f f0 9c ec, ORIG_SHA=…, PATCH_SHA=…
+```
+
+---
+
+### 7.10 Dual use: the tee hook is also an attacker's persistence point
+
+The same property that makes §7.5 work cuts both ways. The vendor `factoryreset` service runs
+`/mnt/vendor/tee/factoryreset.sh` **as root after every boot**, the `tee` partition is writable and
+outside dm-verity, and **a factory reset does not wipe it** [V on both verified builds]. Anyone who
+already has root on such a box (and the stock firmware hands root to anyone on the LAN via
+unauthenticated ADB on 5555, see §2.1) can therefore plant code there that survives a reset.
+
+What this means for defenders:
+- **A factory reset is not proof of a clean box** on these firmwares. After a reset, inspect
+  `/mnt/vendor/tee`. On a stock box it holds only OP-TEE storage (`dirf.db`, `lost+found`) [V].
+- `tools/detect.sh` lists the partition, flags every unknown file, and prints `factoryreset.sh`
+  with a warning if it is not the script from this guide. Read it yourself either way.
+- If you deploy §7.5, you own that hook: keep the script short and readable, and re-check its
+  sha256 when you audit the box.
+- Close the door that makes this possible: once the fix is in place, disable network ADB
+  (`settings put global adb_enabled 0`, re-enable from Developer options when you need it) and
+  keep the box off the main LAN where you can [A: survives reboot on the verified builds was not
+  separately tested].
+
+We considered not documenting the hook. We publish it because it is trivially discoverable by
+anyone who reads the vendor init files (`grep -r factoryreset /vendor/etc/init`), because
+attackers with root already have easier options, and because owners of these boxes are the ones
+who need to know that a reset does not clean this partition [A].
+
+## 8. Safety and legal note
 
 Only touch devices and networks **you own**. Everything here assumes your own LAN, your
 own router, and your own box.
@@ -491,3 +821,7 @@ own router, and your own box.
   encouraged and is the one legitimate outward action.
 
 See `SOURCES.md` for every external project and report this guide draws on.
+
+## License
+
+Code in `tools/` and `tests/`: MIT. Documentation: CC BY 4.0. See [LICENSE](LICENSE).

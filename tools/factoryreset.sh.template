@@ -1,0 +1,100 @@
+#!/system/bin/sh
+# factoryreset.sh.template -- persistent, self-disabling BADBOX loader neutraliser.
+#
+# ONLY for your own device. NO WARRANTY. A wrong library or a wrong hash check here
+# can leave the Android framework unable to start. Before deploying:
+#   1. back up every partition except userdata and verify the copies by sha256
+#      (README section 7.7);
+#   2. prove the exact patched library with tools/test_patch_watchdog.sh first
+#      (README section 7.4) -- never deploy a patch that has not survived that test.
+#
+# How it runs (README section 7.5): some vendor init scripts on Amlogic S4 builds
+# declare a root service that executes a file which does not exist on the image, e.g.
+#
+#     service factoryreset /mnt/vendor/tee/factoryreset.sh     (runs as root)
+#     ...
+#     on property:sys.boot_completed=1
+#         start factoryreset
+#
+# (abridged; on the verified builds it sits in /vendor/etc/init/hw/init.amlogic.rc,
+# and init.ap201.rc carries a similar entry pointing at /mnt/vendor/param/ instead).
+#
+# /mnt/vendor/tee is a small read-write ext4 partition outside dm-verity, so a file
+# placed there runs as root after every boot even with a locked bootloader. CHECK THE
+# EXACT SERVICE PATH AND TRIGGER IN YOUR OWN /vendor/etc/init/hw/*.rc; do not assume.
+# The `tee` partition also holds the OP-TEE secure storage: add only these files
+# (factoryreset.sh, lar.so) and never delete or rename anything else there.
+#
+# What it does after boot_completed:
+#   - once per boot only (/dev/.lar_done, tmpfs);
+#   - if the previous boot's attempt never finished ($T/attempt still present), it
+#     disables itself (lar.so -> lar.so.disabled) and does nothing;
+#   - verifies the sha256 of the ORIGINAL library (an OTA that changed it => no-op)
+#     and of the PATCHED copy;
+#   - bind-mounts the patched copy over /system/lib/libandroid_runtime.so and restarts
+#     zygote (and with it system_server and every app);
+#   - waits for a new, stable system_server; on failure it reboots, and the next boot
+#     disables the patch (see `attempt` above).
+#
+# Fill in ORIG_SHA / PATCH_SHA with the values printed by
+#   tools/find_badbox_trigger.py <copied lib> --write-patched lar.so
+# Deploy (as root on the box):
+#   mount -o remount,rw /mnt/vendor/tee
+#   cp factoryreset.sh lar.so /mnt/vendor/tee/
+#   chmod 0755 /mnt/vendor/tee/factoryreset.sh; chmod 0644 /mnt/vendor/tee/lar.so
+#   chcon u:object_r:system_lib_file:s0 /mnt/vendor/tee/lar.so
+# Disable: mount -o remount,rw /mnt/vendor/tee; rm /mnt/vendor/tee/lar.so; reboot
+# Log:     /mnt/vendor/tee/patch.log
+
+T=/mnt/vendor/tee
+L=$T/patch.log
+LIB=/system/lib/libandroid_runtime.so
+ORIG_SHA=__ORIG_SHA__     # sha256 of the untouched library on THIS build
+PATCH_SHA=__PATCH_SHA__   # sha256 of the patched copy ($T/lar.so)
+
+log() { echo "$(date '+%F %T') $*" >> $L; }
+
+case "$ORIG_SHA$PATCH_SHA" in *__*) log "template placeholders not filled in -> nothing"; exit 0 ;; esac
+[ -f $T/lar.so ] || exit 0                                  # patch absent/disabled
+[ -e /dev/.lar_done ] && exit 0                             # already ran this boot
+grep -q libandroid_runtime /proc/mounts && { touch /dev/.lar_done; exit 0; }
+touch /dev/.lar_done
+
+if [ -f $T/attempt ]; then
+  log "previous attempt did not finish -> disabling patch (lar.so -> lar.so.disabled)"
+  mv $T/lar.so $T/lar.so.disabled; rm -f $T/attempt; sync; exit 0
+fi
+
+[ "$(sha256sum $LIB | cut -d' ' -f1)" = "$ORIG_SHA" ] || { log "original hash differs (OTA?) -> nothing"; exit 0; }
+[ "$(sha256sum $T/lar.so | cut -d' ' -f1)" = "$PATCH_SHA" ] || { log "lar.so hash mismatch -> nothing"; exit 0; }
+
+touch $T/attempt; sync
+sleep 5
+# A framework restart while the box is in standby left one test box without network;
+# waking it first made every later run reliable.
+input keyevent KEYCODE_WAKEUP
+sleep 2
+
+mount -o bind $T/lar.so $LIB || { log "bind mount failed"; rm -f $T/attempt; exit 0; }
+OLD=$(pidof system_server)
+log "bind ok, restarting zygote (old system_server=$OLD)"
+setprop ctl.restart zygote
+
+i=0
+while [ $i -lt 30 ]; do
+  i=$((i + 1))
+  sleep 5
+  SS=$(pidof system_server)
+  if [ -n "$SS" ] && [ "$SS" != "$OLD" ] && service check activity | grep -q found; then
+    sleep 20
+    if [ "$(pidof system_server)" = "$SS" ]; then
+      rm -f $T/attempt; sync
+      log "OK after $((i * 5 + 20)) s, dex_zygote=$(grep -c 'dalvik-DEX data' /proc/"$(pidof zygote)"/maps) dex_system_server=$(grep -c 'dalvik-DEX data' /proc/"$SS"/maps)"
+      exit 0
+    fi
+  fi
+done
+
+log "FAIL - framework did not come back, rebooting (next boot disables the patch)"
+sync
+reboot

@@ -4,10 +4,13 @@ Terénní příručka z jednoho reálného incidentu: dva neznačkové Android T
 v domácí LAN proměnily v členy botnetu a zahltily uplink. Dokument popisuje, jak se
 takové boxy nakazí, jak jeden poznat a otisknout v síti, jak ho izolovat bez
 opětovné nákazy LAN, jak dělat read-only forenziku a dojít k atribuci a jak jeden box
-(Amlogic S905W2 / AP201) sundat z Androidu a přejít na Debian Linux.
+(Amlogic S905W2 / AP201) sundat z Androidu a přejít na Debian Linux. Nově také, jak jsme
+BADBOX loader ukrytý v `libandroid_runtime.so` v ROM našli a zneškodnili přímo na místě,
+se zamčeným bootloaderem a bez reflashe (§7).
 
-**Pouze dokumentace.** Každý příkaz je šablona se zástupnými hodnotami. Nic tady za vás
-neskenuje ani nesahá na zařízení či síť. Pracujte jen s hardwarem a sítěmi, které
+**Hlavně dokumentace.** Každý příkaz je šablona se zástupnými hodnotami. Nic tady za vás
+neskenuje ani nesahá na zařízení či síť; těch pár pomocných skriptů v `tools/` (§7.9)
+běží jen tehdy, když je sami spustíte proti boxu, který zadáte. Pracujte jen s hardwarem a sítěmi, které
 vlastníte. Viz bezpečnostní a právní poznámka na konci.
 
 Použitá legenda:
@@ -234,8 +237,11 @@ ThreatFox, confidence 100). [E]
 
 **Co zůstalo v ROM** — ne samotný bot payload, ale *dropper kanály*, které ho stahují [V]:
 - **Loader CoreJava** — adresář `/data/system/Corejava` (`e.l` + `node/`), od bootu ho drží
-  otevřený `system_server`; rodina T95/BadBox. Obfuskovanou třídu loaderu se uvnitř
-  `system_server` nepodařilo lokalizovat. [V přítomnost; kód loaderu nenalezen]
+  otevřený `system_server`; rodina T95/BadBox. V tomto prvním kole se obfuskovaný loader
+  nepodařilo lokalizovat. **Později nalezen (§7):** je to BADBOX loader zkompilovaný do
+  `/system/lib/libandroid_runtime.so` (DEX zašifrovaný XORem, exportovaný jako `dexData`,
+  spouštěný háčkem v `Log.println_native`); `Corejava` je jen jeho adresář pluginů.
+  [V přítomnost; loader §7]
 - **`Arron_Service`** (`com.android.service`) + **`Arron_TimeServer`** (`com.android.timeserver`)
   — tichá instalace APK + instalace OTA firmwaru s persistentním watchdogem; C2
   `mo03.hdiptv.live:2052`, `pdl.toptvpad.com:2052`, `162.254.205[.]113:2052`. [V]
@@ -259,11 +265,17 @@ přítomné. [V]
   a *odemkl síťové ADB* (odstranil zámek 5555 od Katany). Dropper kanály v `/system` se
   po rebootu vrátily.
 - **Vypnutí/odinstalace aplikací pro user 0** (`pm disable-user`, `pm uninstall -k --user 0`)
-  neutralizuje *běžící* droppery, ale nechá je v read-only ROM a obfuskovaný loader
-  CoreJava se nepodařilo lokalizovat. Android instalace proto **zůstává nedůvěryhodná.** [V]
+  neutralizuje *běžící* droppery, ale nechá je v read-only ROM a na BADBOX loader nesáhne:
+  ten je v `libandroid_runtime.so` a běží v zygote i v každé aplikaci. Zámek `Corejava`
+  zastaví jen jeho pluginy. [V]
 - **Reflash stock vendor firmwaru není čistá cesta** — vendor obraz je sám backdoorovaný
   (test-keys, permissive SELinux, vynucená FOTA, přítomné Arron_*). [V]
 - **Co opravdu funguje: vyměnit OS** (Linux, §5) nebo box vyřadit. [V závěr]
+- **Když box musí zůstat na Androidu:** zneškodnit BADBOX loader na místě 4bajtovým
+  patchem, který po každém bootu bind-mountne vendor init hook (§7). Funguje se zamčeným
+  bootloaderem a přežije factory reset, ale odstraní jen jeden loader. Ostatní droppery
+  v ROM výše dál potřebují čištění níže a instalace zůstává méně důvěryhodná než Linux.
+  [V na dvou buildech]
 
 Minimální (neúplné) čištění, které se skutečně provedlo, pro referenci:
 
@@ -276,6 +288,7 @@ for p in com.android.timeserver com.android.service com.abupdate.fota_demo_iot \
   $A shell pm disable-user --user 0 $p ; $A shell pm uninstall -k --user 0 $p
 done
 # CoreJava: nahradit adresář souborem chmod 000, aby loader nemohl znovu vytvořit node/
+# (zastaví jen pluginy; jádro payloadu z libandroid_runtime.so běží dál, §7)
 $A shell su 0 sh -c 'rm -rf /data/system/Corejava && touch /data/system/Corejava && chmod 000 /data/system/Corejava'
 ```
 
@@ -446,6 +459,34 @@ Výchozí root SSH heslem je po instalaci zapnutý. Wi-Fi (`aml_w1`) na mainline
 nepojede — berte to jako výhodu (box se nemůže připojit zpět na uložené SSID) a heslo k
 SSID do Linuxu nezadávejte. [V/B]
 
+### 5.11 Alternativa: CoreELEC (Kodi) ze SD — a proč nemusí fungovat síť
+
+Místo Debianu lze ze SD spustit oficiální obraz CoreELEC `Amlogic-ne` Generic (DTB desky
+z `device_trees/` zkopírovat jako `dtb.img` na FAT partici; pro tuto desku
+`s4_s905w2_4g.dtb`, stejný jako u X98 S500). Kodi naběhne a jde používat offline. Na co
+jsme narazili, ať se to nezkouší znovu: [V]
+
+- **Žádná síť.** Kodi → Nastavení → CoreELEC → Připojení bylo **prázdné**: jádro
+  nezaregistrovalo žádné síťové rozhraní (ani `eth0`, ani `wlan0`), ačkoli dioda na portu
+  svítila (PHY má napájení, ovladač MAC se nenavázal). Bez rozhraní nemá statická IP smysl
+  — tuhle obrazovku zkontrolovat *jako první*, než se cokoli nastavuje.
+- **Jiné DTB ze stejné rodiny S4 nepomohly.** `s4_s905y4_4g` → pořád bez rozhraní;
+  `s4_s905y4_khadas_vim1s` → box ze SD vůbec nenastartoval (vrátit původní `dtb.img` ze
+  zálohy; po zápisu na kartu vždy ověřit hash).
+- **„Zahřátí" přes Android a pak `reboot update`** (u jiných SoC se hlásí, že Ethernet se
+  objeví až po inicializaci PHY Androidem) — tady nereprodukovatelné; navíc nepraktické,
+  protože ADB porty nakaženého boxu nemusí přijímat spojení nebo se při každém bootu vypnou.
+- **Wi-Fi (RTL8822BS) v CoreELEC obecně nefunguje.** Fóra u S905W2 boxů uvádějí, že
+  Ethernet jde a Wi-Fi/BT ne, což je opak toho, co jsme viděli — počítejte s tím, že
+  vestavěný Ethernet může být u vaší revize nepodporovaný nebo neosazený.
+- **Co místo toho:** **USB Ethernet adaptér** (třída RTL8152 / AX88179). CoreELEC ho
+  rozpozná bez změny DTB; je to jediná oprava nezávislá na desce. Příčinu prokáže log
+  jádra (`dmesg | grep -iE 'eth|dwmac'` — funkční NIC vypíše `meson8b-dwmac … eth0`); k
+  tomu je potřeba shell, tedy nejdřív povolit SSH v CoreELEC (výchozí `root`/`coreelec`,
+  ihned změnit) nebo sériová konzole.
+- Prakticky: SD karta ve Windows PC ukáže jen FAT partici (popisek `COREELEC`) — stačí na
+  výměnu `dtb.img`, na nic dalšího. Karta musí zůstat v boxu natrvalo.
+
 ---
 
 ## 6. Poučení / pasti
@@ -469,10 +510,300 @@ SSID do Linuxu nezadávejte. [V/B]
 - **Dodržet napětí napájení** — USB-PD >5 V zničí 5V box.
 - **Každý obraz ověřit hashem** před zápisem i po něm; readback nakaženým zařízením je
   jistota, ne důkaz.
+- **Nejlevnější test jako první.** Dřív než začnete měnit DTB, ověřte, že systém vůbec
+  vidí síťové rozhraní (CoreELEC: Nastavení → CoreELEC → Připojení; Linux: `ip -br link`).
+  Prázdný seznam znamená problém ovladače/desky — nejdřív zkuste USB Ethernet adaptér.
+- **Když grep nic nenajde, hledat v paměti, ne v souborech.** Šifrovaný loader nenechá
+  čitelné řetězce. Přiřadit provoz k UID/procesu za běhu, v `/proc/<zygote>/maps` hledat
+  `[anon:dalvik-DEX data]`, vydumpovat a podle velikosti/bajtů spárovat s knihovnou (§7.1).
+- **Patchovat volání, ne payload.** NOPnout 4bajtový spouštěč; poškozený šifrovaný blob
+  může shodit zygote (§7.3).
+- **Patch na úrovni frameworku testovat přes bind mount s rebootujícím hlídačem a box
+  nejdřív probudit** — restart ve standby nechal jeden box bez sítě až do odpojení
+  napájení (§7.4).
 
 ---
 
-## 7. Bezpečnostní a právní poznámka
+## 7. Neutralizace BADBOX loaderu v libandroid_runtime.so bez reflashe
+
+Tohle je alternativa k §5 bez výměny systému. Zastaví jádro payloadu BADBOX přímo ve
+vlastním Androidu boxu. **Bootloader zůstává zamčený**, nic se nereflashuje a do `/system`
+se nic nezapisuje. Provedeno na dvou kusech A95X F3 Air II (Amlogic S905W2 / s4 / AP201,
+Android 11, 32bitový userspace) se dvěma různými buildy firmwaru a na každém ověřeno
+rebooty. [V] Čistší konečný stav je pořád Linux (§5) nebo vyřazení boxu. Tahle oprava
+odstraní jeden loader, ne všechny backdoory v ROM (§7.7).
+
+Pomocné skripty jsou v [`tools/`](tools/) (§7.9), indikátory v [`IOC.md`](IOC.md).
+
+### 7.1 Jak jsme loader našli, když grep nic nenašel
+
+Říjnová analýza (§4.2) našla jen vedlejší projevy: adresář `/data/system/Corejava`, který
+drží otevřený `system_server`. `grep` na `cbphe`, `sloth` nebo `com/jar` přes `/system`,
+`/vendor`, `/product`, `/data/app` a `/data/dalvik-cache` nenašel nic a ve frameworkových
+jarech nebyly cizí třídy, protože všechny řetězce jsou zašifrované. Zafungovala
+atribuce **za běhu** a potom shoda na úrovni bajtů: [V]
+
+1. **Který proces mluví s C2?** Na boxu dočasně počítat pakety podle UID přes
+   `iptables -m owner`. S DNS sinkholem, který odpovídá `0.0.0.0`, přišel po každém
+   `A? cbphe.com` asi do 10 ms `SYN` na `127.0.0.1:80` od **UID 1000**. Samotný DNS dotaz
+   se ukáže jako UID 0, protože překlad dělá netd za proces.
+   ```bash
+   rsh() { adb -s <ip-boxu>:5555 shell "su 0 sh -c '$1'"; }   # s root adbd stačí `shell "$1"`
+   rsh 'iptables -N CBL; iptables -I OUTPUT 1 -j CBL; for u in 0 1000; do iptables -A CBL -m owner --uid-owner $u -p tcp --syn -d 127.0.0.1 --dport 80; done'
+   rsh 'iptables -L CBL -v -n'                                         # později: čítače
+   rsh 'iptables -D OUTPUT -j CBL; iptables -F CBL; iptables -X CBL'   # potom odstranit
+   ```
+2. **Který kód v UID 1000?** StrictMode zapisuje do dropboxu záznamy
+   `system_server_strictmode`. Jejich časy přesně odpovídaly logu sinkholu a stack trace
+   kód pojmenoval: `UntaggedSocketViolation` v `com.jar.c.e.a(UrlHttpConnection.java)` ←
+   `com.jar.c.b.doInBackground(NetConnectTask.java)`, tedy HTTP POST ze `system_server`.
+   ```bash
+   adb -s <ip-boxu>:5555 shell dumpsys dropbox --print system_server_strictmode | grep -A15 UntaggedSocket
+   ```
+   `logcat` to potvrdil: `system_server` na začátku každé dávky četl
+   `/sys/class/net/eth0/address` (MAC jako otisk). V
+   `/data/system/shared_prefs/open_preference.xml` byly klíče `slothRegisterStatus` /
+   `slothLogReportStatus`, takže registrace za sinkholem selhávala.
+3. **Kde ten kód leží?** V žádném APK ani jaru. V `/proc/<pid>/maps` měly **zygote**
+   i `system_server` po dvou anonymních mapováních `[anon:dalvik-DEX data]`
+   (2 × 0x2a000 B). Je to DEX načtený z paměti, který dědí každý proces forknutý ze zygote.
+   ```bash
+   rsh 'grep "dalvik-DEX data" /proc/$(pidof zygote)/maps'
+   # vydumpovat jedno mapování (start/end z řádku výše), jen pro offline analýzu
+   adb -s <ip-boxu>:5555 exec-out "su 0 dd if=/proc/<pid>/mem bs=4096 skip=$((0x<start>/4096)) count=$(((0x<end>-0x<start>)/4096))" > dexdata.bin
+   ```
+4. **Spárovat dump se souborem.** Dump začíná normální hlavičkou `dex\n035` a její pole
+   `file_size` udává přesnou délku payloadu (169 364 B). Hledání jeho otevřených bajtů
+   selže, protože kopie na disku je zašifrovaná. Místo toho je potřeba hledat blob přesně
+   této velikosti v knihovnách, které mapuje každý potomek zygote. `nm -D -S
+   libandroid_runtime.so` ukáže **exportovaný `dexData` o velikosti 0x29594 = 169 364 B**
+   v `.data` a XOR s `0x2f` dá dump bajt po bajtu. AOSP `libandroid_runtime.so` žádný takový
+   symbol nemá.
+
+### 7.2 Mechanismus
+
+Statická analýza zkopírované knihovny, řetězce loaderu dešifrované XORem s 5bajtovým
+klíčem `{1,2,3,4,5}`: [V, pokud není uvedeno jinak]
+
+- `libandroid_runtime.so` nese **zašifrovaný DEX** (`dexData`, XOR `0x2f`) a asi 5 kB
+  nativního kódu navíc. Jeho exporty se vydávají za liblog API nebo mají jedno- či
+  dvoupísmenná mangled jména (`__android_log_buf_read`, `_Z1x`, `_Z2zz…`, `_Z3ooa…`,
+  `_Z8CutecodePcPi`, …). Kód navíc je slinkovaný přes běžné PLT záznamy, takže byl
+  **zkompilovaný už při buildu ROM**. Nejde o pozdější binární patch, build je
+  infikovaný výrobcem.
+- **Spouštěč:** `android_util_Log_println_native`, JNI za každým javovým
+  `Log.println*`, obsahuje jedno vložené `blx __android_log_buf_read` těsně před
+  skutečným `blx __android_log_buf_write@LIBLOG`. AOSP tam nic nemá. Falešná
+  `__android_log_buf_read` je definovaná přímo v této knihovně. Pracuje jen v hlavním
+  vlákně procesu (`getpid() == gettid()`), stav si drží v `.bss` a dělá tohle:
+  - **první volání, v zygote:** dešifruje `dexData` na místě, zabalí ho do `ByteBuffer` →
+    `dalvik.system.DexFile` (v paměti, konstruktor pro SDK ≥ 29) →
+    `com.jar.coreloader.CoreClassLoader`, načte `com.jar.api.Native` a zaregistruje
+    jeho nativní metody `ooa(String)` (načte soubor pluginu do `DexFile` v paměti) a
+    `oob(int)`. Z toho jsou ta dvě mapování `dalvik-DEX data`, která zdědí každý fork.
+  - **v každém forknutém procesu** (uložené PID zygote ≠ `getpid()`): zavolá
+    `com.jar.app.Main.main()`. Payload tedy startuje v každé aplikaci i v
+    `system_server`. Síťovou registraci dělá jen `system_server`. [A: rozdělení větví
+    zygote/fork plyne ze statické analýzy, ne z trasování]
+  - pro SDK < 26 (tady se nepoužije) by zapsal
+    `/data/dalvik-cache/<isa>/system@framework@xlogd.jar@classes.jar` a načetl ho přes
+    `DexClassLoader`. Tahle cesta je v knihovně jako **čitelný** řetězec, takže je to dobrý
+    IOC.
+- **Pluginy:** javová část payloadu čte `/data/system/Corejava` (`e.l`, `node/`) přes
+  `Native.ooa()`, řídí to `com.jar.data.PluginConfig` / `PluginTask`. Dřívější zámek
+  Corejava (§4.3) zastaví **jen pluginy**. Jádro payloadu z `dexData` běželo dál a
+  `cbphe.com` volalo zhruba každých 30 minut, po dávce 4 pokusů po 20 s asi 3 minuty po
+  bootu.
+
+Shoduje se to s veřejnými popisy: [E, viz `SOURCES.md`]
+- **HUMAN (BADBOX & PEACHPIT)** našel upravenou `libandroid_runtime.so` a dešifroval její
+  řetězce „Cutecode“ (stejný export `Cutecode` mají i tyto knihovny). `com.jar` popisuje
+  jako hlavní vstupní bod, který kontaktuje `cbphe[.]com`, dále `cbpheback[.]com` jako
+  navazující C2 a `/data/system/Corejava` jako pracovní adresář backdooru.
+- **Trend Micro (Lemon Group / Guerrilla)** popisuje upravenou `libandroid_runtime.so`
+  s kódem vloženým do `println_native`, který načte downloader do zygote, a hlavní plugin
+  jménem „Sloth“ (srov. `com.log.sloth.*` a klíče `sloth*` v prefs tady).
+- **Kaspersky (Keenadu)** popisuje `println_native`, které se od AOSP liší „voláním jedné
+  funkce“, a dává Keenadu do souvislosti s BADBOX, Triadou a Vo1d.
+
+### 7.3 Oprava: čtyři bajty NOP
+
+4bajtové Thumb-2 `blx __android_log_buf_read` nahradit **`00 bf 00 bf`** (dva Thumb
+`nop`y). Volající návratovou hodnotu nepoužívá (další instrukce je `mov r0, r6`), takže
+`Log.println_native` loguje normálně dál a do loaderu se prostě nikdy nevstoupí. Bez
+dešifrovaného `dexData`, bez `CoreClassLoader` a bez `Main.main()` naběhne zygote i každá
+aplikace čistá. [V]
+
+Proč ne patch `dexData`? Když se payload vynuluje nebo pokazí, loader se pořád spustí.
+`DexFile` pak vyhodí výjimku v nativním kódu, který ji neošetřuje, a to **v zygote**.
+Pravděpodobný výsledek je bootloop. Patch místa volání je minimální a sémanticky čistá
+změna. Neotestovaná varianta: nechat falešnou funkci hned vrátit (`70 47` = `bx lr` na její
+první instrukci).
+
+Offset se liší podle buildu. Najděte ho offline přes
+`tools/find_badbox_trigger.py` (§7.9). Čísla z této stránky použijte, jen když SHA-256
+vaší knihovny odpovídá tabulce v §7.8.
+
+### 7.4 Nejdřív bezpečný test: bind mount + restart zygote s hlídačem
+
+`/system` je read-only a chráněný verity, ale **bind mount** umí do příštího rebootu
+překrýt `/system/lib/libandroid_runtime.so` opravenou kopií. Restart zygote
+(`setprop ctl.restart zygote`) restartuje celý javový framework už s opravenou kopií a
+reboot vrátí originál, takže chybný patch box nezničí. [V]
+
+Automatizuje to `tools/test_patch_watchdog.sh`. Probudí box, spustí logcat, bind-mountne
+opravenou kopii (SELinux label `u:object_r:system_lib_file:s0`), restartuje zygote a až
+150 s čeká na **nový** `system_server`, službu `activity` a volitelně ping na bránu. Když
+se systém stabilně nevrátí, **rebootuje**. Na ověřených boxech byl framework zpět asi za
+50 s, **0 z 249 procesů** mělo mapování `dalvik-DEX data`, launcher i aplikace fungovaly
+a v logcatu nebyl žádný `FATAL`. [V]
+
+> **Box nejdřív probudit.** První pokus proběhl s boxem ve standby (TV vypnutá přes
+> HDMI-CEC) a bez hlídače. Framework se do sítě nevrátil, nezůstal po něm žádný tombstone
+> a box bylo nutné odpojit od napájení. Se `input keyevent KEYCODE_WAKEUP` na začátku a
+> s hlídačem prošly všechny další běhy. [V; příčina neznámá]
+
+### 7.5 Perzistence při zamčeném bootloaderu
+
+Oba boxy: `ro.boot.flash.locked=1`, `ro.boot.verifiedbootstate=green`, sloty A/B a
+dynamický oddíl `super`. Remount `/system` pro zápis ani `disable-verity` proto nejdou a
+odemčení bootloaderu by smazalo userdata a oslabilo AVB. [V]
+
+Cestu dovnitř nabídly vlastní init skripty výrobce.
+`/vendor/etc/init/hw/init.amlogic.rc` deklaruje **root službu, jejíž skript v obrazu
+neexistuje**, a spouští ji po dokončení bootu:
+
+```
+service factoryreset /mnt/vendor/tee/factoryreset.sh
+...
+on property:sys.boot_completed=1
+    start factoryreset
+```
+
+`/mnt/vendor/tee` je malý **ext4 oddíl pro zápis mimo dm-verity**, takže skript tam
+uložený poběží po každém bootu jako root. [V na obou buildech. Zkontrolujte vlastní
+`/vendor/etc/init/hw/*.rc`: na stejných buildech `init.ap201.rc` uvádí místo toho
+`/mnt/vendor/param/factoryreset.sh`]
+
+Zobecněný skript je `tools/factoryreset.sh.template` a nasazuje se spolu s opravenou
+knihovnou (`lar.so`) vedle něj. Po `boot_completed`:
+
+- běží **jednou za boot** (značka v `/dev`, tedy tmpfs);
+- **sám se vypne**: před zásahem vytvoří `attempt`. Když tam při dalším bootu značka pořád
+  je, předchozí běh nedoběhl, takže skript přejmenuje `lar.so` → `lar.so.disabled` a nic
+  nedělá;
+- kontroluje **SHA-256 originální knihovny** (když ji změnila OTA, nic nedělá) **i opravené
+  kopie**;
+- probudí box, provede bind mount, restartuje zygote a čeká na nový stabilní
+  `system_server`. Při selhání **rebootuje** a další boot patch vypne;
+- loguje do `/mnt/vendor/tee/patch.log`.
+
+Oddíl `tee` není userdata, takže **factory reset patch neodstraní** (infekci ale také ne,
+viz §4.3). Vypnutí: `mount -o remount,rw /mnt/vendor/tee; rm /mnt/vendor/tee/lar.so` a
+reboot. [V]
+
+### 7.6 Ověření
+
+Po každém ze dvou rebootů na každém boxu: [V]
+
+- framework zpět asi 25 s po `boot_completed`;
+- **0 procesů** s `[anon:dalvik-DEX data]` (0/249 a 0/260; předtím měly zygote
+  i `system_server` po 2 a každá aplikace je zdědila);
+- launcher a streamovací aplikace se spustí a přehrávají, v logcatu žádný `FATAL`;
+- **pokusy o C2 přestanou**: na boxu v karanténě ukázal asi 5minutový živý záznam jen
+  služby Google Play na 443 a **žádný dotaz na `cbphe.com`**. Než to prohlásíte za
+  hotové, sledujte sinkhole pár dní. Krátké okno nebo box ve standby je slabý důkaz.
+
+`tools/detect.sh <ip-boxu>` tohle všechno vypíše jen pro čtení: DEX mapování v zygote a
+`system_server`, počet procesů, Corejava, klíče `open_preference.xml` (nikdy hodnotu
+uuid), hash knihovny a bind mount, hook `factoryreset` a `/mnt/vendor/tee`.
+
+### 7.7 Limity, rizika a záloha, kterou uděláte jako první
+
+- **Nejdřív záloha.** Před jakoukoli změnou zkopírovat všechny oddíly kromě `userdata`
+  a kopie ověřit:
+  ```bash
+  A="adb -s <ip-boxu>:5555"
+  $A shell su 0 ls -l /dev/block/by-name/
+  for p in <seznam oddílů bez userdata>; do
+    $A exec-out "su 0 dd if=/dev/block/by-name/$p bs=4M" > "$p.img"
+    [ "$(sha256sum < "$p.img" | cut -d' ' -f1)" = \
+      "$($A shell su 0 sha256sum /dev/block/by-name/$p | cut -d' ' -f1)" ] || echo "NESHODA $p"
+  done
+  ```
+  Obrazy držet mimo box a mimo jakýkoli git repozitář (viz `.gitignore`).
+- **Jiné buildy mají jiné offsety.** Offset ani opravenou knihovnu nikdy nepřenášet
+  z jednoho buildu na jiný. Spustit `find_badbox_trigger.py` na vlastní kopii a ověřit
+  oba hashe.
+- **OTA knihovnu vymění.** Skript pak uvidí jiný hash originálu a nic neudělá, takže box
+  je znovu infikovaný, dokud pro nový build nezopakujete §7.3–7.5. FOTA/OTA nechte
+  vypnuté (§4.3).
+- **Odstraní to jeden loader.** Ostatní backdoory v ROM (tiché instalátory
+  `Arron_Service` / `Arron_TimeServer`, Abupdate FOTA, CetusPlay, výrobcovy instalátory
+  aplikací) a otevřené root ADB na 5555 je potřeba řešit zvlášť (§4.3, §3). Android
+  instalace zůstává **méně důvěryhodná** než Linux (§5).
+- **`/mnt/vendor/tee` je úložiště OP-TEE.** Přidat jen své dva soubory. Nic jiného tam
+  nemazat, nepřejmenovávat ani „neuklízet“ (mohou tam být DRM klíče a podobná data).
+  Pro zápis ho remountovat jen na dobu kopírování.
+- **Varianty payloadu.** Budoucí build BADBOX může přidat druhý spouštěč nebo kontrolovat
+  vlastní integritu. Proto skript ověřuje výsledek (DEX mapování = 0) a checklist v §7.6
+  je důležitější než samotný patch.
+
+### 7.8 Ověřené buildy
+
+| Build | SHA-256 `libandroid_runtime.so` (originál) | Velikost | Offset spouštěče v souboru | Původní bajty | SHA-256 po patchi |
+|---|---|---|---|---|---|
+| Kus 1 z terénu (A95X F3 Air II) | `fc60d539907e0e41bcb0ec9ddd3b09e93357f0807c61405d3ff17c0d7d2bd259` | 1 401 896 | `0x67ed4` | `9f f0 2c ed` | `ef0839ec57b2e0fb87bbc7268b7f22157f67fa40c3a067205cbd736d3b9b1d44` |
+| `eng.lsh.20240307.144524` (A95X F3 Air II), knihovna shodná se stock `A95XW2_2022-05-16` | `bb52d2278dcee4cb5a0ffc096ea5bdb6290a0c427b9760f402ba61c873ed6e21` | 1 401 268 | `0x67e24` | `9f f0 9c ec` | `b452176e4d8bb42398d5538c7c65ea5fee959e956bd6030e5f838ecdbff1d83d` |
+
+Oba buildy nesou **stejný payload**: `dexData` dešifrovaný XORem `0x2f` je DEX v035 o
+169 364 B, SHA-256 `422a6ec84ea74a33bd1f8ece32b7c3ddd554d82703d8a65045cd5309a9869516`. [V]
+Infikovaný je tedy i stock obraz výrobce, a jeho reflash proto nepomůže (§4.3).
+
+### 7.9 Nástroje
+
+Všechny nástroje jsou **jen pro vlastní zařízení a bez záruky. Nejdřív zálohujte oddíly
+(§7.7).**
+
+| Soubor | Co dělá |
+|---|---|
+| [`tools/find_badbox_trigger.py`](tools/find_badbox_trigger.py) | Offline, čistý Python 3. Rozparsuje ELF, najde `dexData` (a ověří, že se dešifruje na DEX), z `.rel.plt` + `.dynsym` dohledá PLT záznamy `__android_log_buf_read` / `__android_log_buf_write` a najde dvojici `blx` → `blx`. Vypíše offset v souboru a původní bajty, `--write-patched OUT` zapíše kopii s `00 bf 00 bf` a vypíše `ORIG_SHA` / `PATCH_SHA` pro šablonu. Bez `dexData` ohlásí, že knihovna nevypadá infikovaně. |
+| [`tools/detect.sh`](tools/detect.sh) | Kontrola jen pro čtení přes `adb` (root adbd, nebo `ROOT=su` pro `su 0 sh -c`). |
+| [`tools/test_patch_watchdog.sh`](tools/test_patch_watchdog.sh) | Jednorázový test na boxu: bind mount + restart zygote + hlídač, který při selhání rebootuje (`GW=<ip-brány>` pro ping). |
+| [`tools/factoryreset.sh.template`](tools/factoryreset.sh.template) | Trvalá verze pro `/mnt/vendor/tee`, která se při selhání sama vypne (doplnit `__ORIG_SHA__` / `__PATCH_SHA__`). |
+| [`tests/test_find_badbox_trigger.py`](tests/test_find_badbox_trigger.py) | `python3 -m unittest discover -s tests`. Testy dekodéru nepotřebují binárky. Pro end-to-end kontrolu nastavte `BADBOX_LIB_DIR` na složku s vlastními kopiemi obou knihoven výše. |
+
+```bash
+adb -s <ip-boxu>:5555 exec-out "su 0 cat /system/lib/libandroid_runtime.so" > lar-orig.so
+python3 tools/find_badbox_trigger.py lar-orig.so --write-patched lar.so
+# → file offset 0x67e24, original bytes 9f f0 9c ec, ORIG_SHA=…, PATCH_SHA=…
+```
+
+---
+
+### 7.10 Dvojí použití: háček v tee je i perzistence pro útočníka
+
+Stejná vlastnost, díky které funguje §7.5, platí oběma směry. Služba výrobce `factoryreset` spouští
+`/mnt/vendor/tee/factoryreset.sh` **jako root po každém startu**, oddíl `tee` je zapisovatelný a mimo
+dm-verity a **tovární reset ho nemaže** [V na obou ověřených buildech]. Kdo už má na takovém boxu root
+(a stock firmware ho dává komukoli v LAN přes ADB bez autentizace na portu 5555, viz §2.1), může tam
+uložit kód, který přežije reset.
+
+Co to znamená pro obránce:
+- **Tovární reset na těchto firmwarech není důkaz čistého boxu.** Po resetu zkontrolujte
+  `/mnt/vendor/tee`. Na stock boxu je tam jen úložiště OP-TEE (`dirf.db`, `lost+found`) [V].
+- `tools/detect.sh` oddíl vypíše, označí každý neznámý soubor a vypíše `factoryreset.sh` s varováním,
+  pokud to není skript z tohoto průvodce. Přečtěte si ho tak jako tak.
+- Pokud nasadíte §7.5, háček patří vám: skript držte krátký a čitelný a při auditu kontrolujte jeho sha256.
+- Zavřete dveře, které to umožňují: po nasazení opravy vypněte síťové ADB
+  (`settings put global adb_enabled 0`, zpět v Možnostech pro vývojáře) a box pokud možno držte mimo
+  hlavní LAN [A: přežití restartu na ověřených buildech zvlášť netestováno].
+
+Zvažovali jsme háček nepopisovat. Zveřejňujeme ho, protože ho najde každý, kdo si přečte init soubory
+výrobce (`grep -r factoryreset /vendor/etc/init`), protože útočník s rootem má jednodušší možnosti
+a protože majitelé těchto boxů potřebují vědět, že reset tenhle oddíl nevyčistí [A].
+
+## 8. Bezpečnostní a právní poznámka
 
 Sahejte jen na zařízení a sítě, které **vlastníte**. Vše tady počítá s vaší vlastní LAN,
 vaším routerem a vaším boxem.
@@ -490,3 +821,7 @@ vaším routerem a vaším boxem.
   je to jediná legitimní vnější akce.
 
 Každý externí projekt a report, ze kterého příručka čerpá, je v `SOURCES.md`.
+
+## Licence
+
+Kód v `tools/` a `tests/`: MIT. Dokumentace: CC BY 4.0. Viz [LICENSE](LICENSE).
