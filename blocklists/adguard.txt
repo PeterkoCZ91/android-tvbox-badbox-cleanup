@@ -1,0 +1,8 @@
+! BADBOX blocklist, generated from blocklists/domains.txt by tools/gen-blocklists.py. Do not edit.
+||cbphe.com^
+||cbpheback.com^
+||dcylog.com^
+||flyermobi.com^
+||peonyfast.com^
+||pro.qazwsxedc.xyz^
+||ycxrl.com^

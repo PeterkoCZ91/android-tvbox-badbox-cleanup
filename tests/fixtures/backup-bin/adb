@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Fake adb for tests/test_backup_partitions.sh. $FIXTURE holds parts.txt ("name target kb"),
+# data/<name> (device content) and optional bad/<name> (what a failing dd streams).
+# Logs every invocation (one line) to $ADB_LOG. Never touches a real device.
+printf '%s\n' "$*" >> "${ADB_LOG:?}"
+fx=${FIXTURE:?}
+# like the real adb: consume stdin when it is not a terminal (a caller loop reading stdin would lose lines)
+if ! [ -t 0 ] && read -r -t 0; then cat > /dev/null; fi   # data waiting on stdin: drain it
+[ "${1:-}" = connect ] && exit 0
+[ "${1:-}" = -s ] && shift 2
+sub=${1:-}; cmd=${2:-}
+case $sub in
+  shell|exec-out) ;;
+  *) echo "UNMATCHED subcommand: $*" >> "$ADB_LOG"; exit 1 ;;
+esac
+cmd=${cmd#su 0 }
+case $cmd in
+  "ls -l /dev/block/by-name")
+    while read -r n t _; do echo "lrwxrwxrwx 1 root root 21 1970-01-01 00:00 $n -> /dev/block/$t"; done < "$fx/parts.txt" ;;
+  "cat /proc/partitions")
+    echo "major minor  #blocks  name"
+    while read -r _ t kb; do echo "   8  1  $kb $t"; done < "$fx/parts.txt" ;;
+  "blockdev --getsize64 /dev/block/by-name/"*)
+    n=${cmd##*/}; [ -e "$fx/bsize/$n" ] && cat "$fx/bsize/$n" ;;
+  "sha256sum /dev/block/by-name/"*)
+    n=${cmd##*/}; echo "$(sha256sum < "$fx/data/$n" | cut -d' ' -f1)  /dev/block/by-name/$n" ;;
+  "dd if=/dev/block/by-name/"*" bs=1M 2>/dev/null")
+    n=${cmd#dd if=/dev/block/by-name/}; n=${n%% *}
+    if [ -e "$fx/bad/$n" ]; then cat "$fx/bad/$n"; else cat "$fx/data/$n"; fi ;;
+  *) echo "UNMATCHED cmd: $cmd" >> "$ADB_LOG"; exit 1 ;;
+esac

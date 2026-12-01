@@ -1,0 +1,25 @@
+# BADBOX / Kimwolf network rules for Suricata 7. Private sid range 9000000+.
+# Set HOME_NET correctly. Domain lists mirror blocklists/domains.txt (IOC.md, Network).
+
+alert http $HOME_NET any -> $EXTERNAL_NET any (msg:"BADBOX C2 register/report POST to cbphe.com /terminal/client/"; flow:established,to_server; http.method; content:"POST"; http.host; dotprefix; content:".cbphe.com"; endswith; http.uri; content:"/terminal/client/"; startswith; pcre:"/^\/terminal\/client\/(?:register|eventinfo|eventReport|apiInfo|plugreport)(?:[?\/]|$)/i"; classtype:trojan-activity; sid:9000001; rev:1; metadata:created_at 2026_12_01;)
+alert http $HOME_NET any -> $EXTERNAL_NET any (msg:"BADBOX possible C2 POST to /terminal/client/ (any host)"; flow:established,to_server; http.method; content:"POST"; http.uri; content:"/terminal/client/"; startswith; classtype:trojan-activity; sid:9000002; rev:1; metadata:created_at 2026_12_01;)
+
+alert dns $HOME_NET any -> any any (msg:"BADBOX DNS query for cbphe.com"; dns.query; dotprefix; content:".cbphe.com"; endswith; nocase; classtype:trojan-activity; sid:9000010; rev:1; metadata:created_at 2026_12_01;)
+alert dns $HOME_NET any -> any any (msg:"BADBOX DNS query for cbpheback.com"; dns.query; dotprefix; content:".cbpheback.com"; endswith; nocase; classtype:trojan-activity; sid:9000011; rev:1; metadata:created_at 2026_12_01;)
+alert dns $HOME_NET any -> any any (msg:"BADBOX DNS query for ycxrl.com"; dns.query; dotprefix; content:".ycxrl.com"; endswith; nocase; classtype:trojan-activity; sid:9000012; rev:1; metadata:created_at 2026_12_01;)
+alert dns $HOME_NET any -> any any (msg:"BADBOX DNS query for dcylog.com"; dns.query; dotprefix; content:".dcylog.com"; endswith; nocase; classtype:trojan-activity; sid:9000013; rev:1; metadata:created_at 2026_12_01;)
+alert dns $HOME_NET any -> any any (msg:"BADBOX DNS query for flyermobi.com"; dns.query; dotprefix; content:".flyermobi.com"; endswith; nocase; classtype:trojan-activity; sid:9000014; rev:1; metadata:created_at 2026_12_01;)
+alert dns $HOME_NET any -> any any (msg:"BADBOX DNS query for peonyfast.com"; dns.query; dotprefix; content:".peonyfast.com"; endswith; nocase; classtype:trojan-activity; sid:9000015; rev:1; metadata:created_at 2026_12_01;)
+alert dns $HOME_NET any -> any any (msg:"BADBOX DNS query for pro.qazwsxedc.xyz"; dns.query; dotprefix; content:".pro.qazwsxedc.xyz"; endswith; nocase; classtype:trojan-activity; sid:9000016; rev:1; metadata:created_at 2026_12_01;)
+
+alert tls $HOME_NET any -> $EXTERNAL_NET any (msg:"BADBOX TLS SNI cbphe.com"; tls.sni; dotprefix; content:".cbphe.com"; endswith; nocase; classtype:trojan-activity; sid:9000030; rev:1; metadata:created_at 2026_12_01;)
+alert tls $HOME_NET any -> $EXTERNAL_NET any (msg:"BADBOX TLS SNI cbpheback.com"; tls.sni; dotprefix; content:".cbpheback.com"; endswith; nocase; classtype:trojan-activity; sid:9000031; rev:1; metadata:created_at 2026_12_01;)
+alert tls $HOME_NET any -> $EXTERNAL_NET any (msg:"BADBOX TLS SNI ycxrl.com"; tls.sni; dotprefix; content:".ycxrl.com"; endswith; nocase; classtype:trojan-activity; sid:9000032; rev:1; metadata:created_at 2026_12_01;)
+alert tls $HOME_NET any -> $EXTERNAL_NET any (msg:"BADBOX TLS SNI dcylog.com"; tls.sni; dotprefix; content:".dcylog.com"; endswith; nocase; classtype:trojan-activity; sid:9000033; rev:1; metadata:created_at 2026_12_01;)
+alert tls $HOME_NET any -> $EXTERNAL_NET any (msg:"BADBOX TLS SNI flyermobi.com"; tls.sni; dotprefix; content:".flyermobi.com"; endswith; nocase; classtype:trojan-activity; sid:9000034; rev:1; metadata:created_at 2026_12_01;)
+alert tls $HOME_NET any -> $EXTERNAL_NET any (msg:"BADBOX TLS SNI peonyfast.com"; tls.sni; dotprefix; content:".peonyfast.com"; endswith; nocase; classtype:trojan-activity; sid:9000035; rev:1; metadata:created_at 2026_12_01;)
+alert tls $HOME_NET any -> $EXTERNAL_NET any (msg:"BADBOX TLS SNI pro.qazwsxedc.xyz"; tls.sni; dotprefix; content:".pro.qazwsxedc.xyz"; endswith; nocase; classtype:trojan-activity; sid:9000036; rev:1; metadata:created_at 2026_12_01;)
+
+alert tcp $HOME_NET any -> $HOME_NET 5555 (msg:"Possible Kimwolf-style ADB scan: many SYN to 5555 from internal host"; flow:to_server; flags:S,12; threshold:type both, track by_src, count 5, seconds 60; classtype:attempted-recon; sid:9000050; rev:1; metadata:created_at 2026_12_01;)
+alert tcp $HOME_NET any -> $HOME_NET 5555 (msg:"Internal SYN to ADB port 5555 (inventory: who is allowed to do this?)"; flow:to_server; flags:S,12; threshold:type limit, track by_both, count 1, seconds 300; classtype:misc-activity; sid:9000051; rev:1; metadata:created_at 2026_12_01;)
+alert tcp $EXTERNAL_NET any -> $HOME_NET 5555 (msg:"Inbound SYN from outside to ADB port 5555"; flow:to_server; flags:S,12; threshold:type limit, track by_src, count 1, seconds 300; classtype:attempted-recon; sid:9000052; rev:1; metadata:created_at 2026_12_01;)

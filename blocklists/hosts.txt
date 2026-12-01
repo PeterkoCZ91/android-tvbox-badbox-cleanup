@@ -1,0 +1,9 @@
+# BADBOX blocklist, generated from blocklists/domains.txt by tools/gen-blocklists.py. Do not edit.
+# hosts files cannot wildcard: subdomains are NOT covered.
+0.0.0.0 cbphe.com
+0.0.0.0 cbpheback.com
+0.0.0.0 dcylog.com
+0.0.0.0 flyermobi.com
+0.0.0.0 peonyfast.com
+0.0.0.0 pro.qazwsxedc.xyz
+0.0.0.0 ycxrl.com

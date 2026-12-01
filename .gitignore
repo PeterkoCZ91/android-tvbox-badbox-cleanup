@@ -35,3 +35,6 @@ stazeno/
 # Python
 __pycache__/
 *.pyc
+
+# partition backups made by tools/backup-partitions.sh
+partition-backup/

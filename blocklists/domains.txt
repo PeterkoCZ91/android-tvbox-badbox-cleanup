@@ -1,0 +1,16 @@
+# BADBOX / PEACHPIT C2 domains, source of truth for the generated blocklists.
+# One registrable domain per line; subdomains are blocked too where the format allows.
+# Origin of every entry: IOC.md, section "Network". Regenerate with:
+#   python3 tools/gen-blocklists.py
+cbphe.com
+cbpheback.com
+ycxrl.com
+dcylog.com
+flyermobi.com
+peonyfast.com
+pro.qazwsxedc.xyz
+# Intentionally NOT listed (blocking breaks vendor OTA on boxes you may still use; see
+# README section 3.3 / SOURCES.md). Uncomment only if you accept that:
+# abupdate.com
+# adups.com
+# tvboxgroup.com

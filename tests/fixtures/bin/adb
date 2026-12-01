@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Fake adb for tests/test_detect.sh. Serves canned output from $FIXTURE and logs every
+# invocation (one line each) to $ADB_LOG. Never touches a real device.
+printf '%s\n' "$*" >> "${ADB_LOG:?}"
+fx=${FIXTURE:?}
+[ "${1:-}" = connect ] && { [ -e "$fx/offline" ] && exit 1; exit 0; }
+[ "${1:-}" = -s ] && shift 2
+[ "${1:-}" = shell ] || { echo "UNMATCHED non-shell: $*" >> "$ADB_LOG"; exit 1; }
+cmd=$2
+serve() { cat "$fx/$1" 2>/dev/null; exit 0; }
+case $cmd in
+  *ro.product.model*) serve device.txt ;;
+  *dalvik-DEX*) serve dex.txt ;;
+  *indicator*) serve indicators.txt ;;
+  *Corejava*) serve corejava.txt ;;
+  *libandroid_runtime*) serve lib.txt ;;
+  *ro.debuggable*) serve props.txt ;;
+  *vbmeta*) serve vbmeta.txt ;;
+  *getenforce*) serve selinux.txt ;;
+  *"ss -lntu"*) serve ports.txt ;;
+  *"service factoryreset"*) serve vendor.txt ;;
+  *"for f in * "*) serve tee.txt ;;
+  *) echo "UNMATCHED cmd: $cmd" >> "$ADB_LOG"; exit 1 ;;
+esac

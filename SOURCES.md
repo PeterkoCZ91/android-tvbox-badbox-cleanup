@@ -130,3 +130,16 @@ them. Not external reports — provenance is this incident's `apk-analyza.md` / 
 - `mo03.hdiptv.live:2052`, `pdl.toptvpad.com:2052`, `162.254.205[.]113:2052` — Arron_Service C2.
 - vendor OTA host on plain HTTP:2300, pirate-IPTV `*.hdiptv.live`, `www.tvboxgroup.com`,
   `aats.amlogic.com` — OTA / telemetry channels.
+
+## Network ADB as a delivery path, and AVB flags (§8)
+
+- **Krebs on Security, "The Kimwolf Botnet is Stalking Your Local Network"** (2026-01-02) —
+  https://krebsonsecurity.com/2026/01/the-kimwolf-botnet-is-stalking-your-local-network/ — Kimwolf spreads
+  to Android TV boxes through enabled ADB on TCP 5555. Basis for the "turn ADB off" advice in §8.4.
+- **XLab (Qi'anxin), Kimwolf botnet analysis** (2025-12-17) — https://blog.xlab.qianxin.com/kimwolf-botnet-en/
+  — primary technical write-up of the same botnet.
+- **FBI IC3 PSA I-060525-PSA** (2025-06-05) — https://www.ic3.gov/psa/2025/psa250605 — general indicators of
+  preinfected streaming boxes; it names no domains or packages.
+- **Android Verified Boot (AVB)** — https://android.googlesource.com/platform/external/avb/ — layout of
+  the `vbmeta` header; the flags field at offset 120 and `VERIFICATION_DISABLED` (§8.2).
+

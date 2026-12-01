@@ -6,7 +6,10 @@ takové boxy nakazí, jak jeden poznat a otisknout v síti, jak ho izolovat bez
 opětovné nákazy LAN, jak dělat read-only forenziku a dojít k atribuci a jak jeden box
 (Amlogic S905W2 / AP201) sundat z Androidu a přejít na Debian Linux. Nově také, jak jsme
 BADBOX loader ukrytý v `libandroid_runtime.so` v ROM našli a zneškodnili přímo na místě,
-se zamčeným bootloaderem a bez reflashe (§7).
+se zamčeným bootloaderem a bez reflashe (§7). Třetí kus v karanténě bez Internetu přidává
+zpevnění a audit hooků (§8).
+
+**Poprvé tady?** Začněte v [QUICKSTART.cs.md](QUICKSTART.cs.md) (pět minut: je můj box infikovaný a co teď?).
 
 **Hlavně dokumentace.** Každý příkaz je šablona se zástupnými hodnotami. Nic tady za vás
 neskenuje ani nesahá na zařízení či síť; těch pár pomocných skriptů v `tools/` (§7.9)
@@ -768,7 +771,16 @@ Všechny nástroje jsou **jen pro vlastní zařízení a bez záruky. Nejdřív 
 | Soubor | Co dělá |
 |---|---|
 | [`tools/find_badbox_trigger.py`](tools/find_badbox_trigger.py) | Offline, čistý Python 3. Rozparsuje ELF, najde `dexData` (a ověří, že se dešifruje na DEX), z `.rel.plt` + `.dynsym` dohledá PLT záznamy `__android_log_buf_read` / `__android_log_buf_write` a najde dvojici `blx` → `blx`. Vypíše offset v souboru a původní bajty, `--write-patched OUT` zapíše kopii s `00 bf 00 bf` a vypíše `ORIG_SHA` / `PATCH_SHA` pro šablonu. Bez `dexData` ohlásí, že knihovna nevypadá infikovaně. |
-| [`tools/detect.sh`](tools/detect.sh) | Kontrola jen pro čtení přes `adb` (root adbd, nebo `ROOT=su` pro `su 0 sh -c`). |
+| [`tools/detect.sh`](tools/detect.sh) | Kontrola jen pro čtení přes `adb` (root adbd, nebo `ROOT=su` pro `su 0 sh -c`). Vypíše DEX mapování v zygote / `system_server`, sha256 `libandroid_runtime.so` proti známým buildům, stav `tee` / vendor hooku a bezpečnostní vlastnosti bootu a skončí jednořádkovým verdiktem a návratovým kódem: `0` NOT DETECTED, `10` NEUTRALISED, `11` LOADER PRESENT, NOT ACTIVE, `12` ACTIVE, `3` UNKNOWN (box nelze přečíst). |
+| [`tools/audit-init-hooks.sh`](tools/audit-init-hooks.sh) | Read-only audit přes `adb`: init služby mířící na chybějící nebo zapisovatelné cesty, obsah oddílu `tee`, příznaky AVB `vbmeta`, dm-verity, režim SELinuxu, vystavení ADB (§8.3). |
+| [`tools/backup-partitions.sh`](tools/backup-partitions.sh) | Záloha oddílů jen pro čtení přes `adb` (`-o OUTDIR`, `-x LIST` pro vynechání, `--with-userdata`; `ROOT=su`, pokud adbd není root). Každý obraz streamuje přes `adb exec-out` a porovná lokální sha256 s tím, které spočítal box. Obrazy mohou obsahovat hesla k Wi-Fi a tokeny: nikdy je nesdílejte ani necommitujte (§7.7). |
+| [`tools/scan_firmware.py`](tools/scan_firmware.py) | Offline kontrola staženého firmwaru: `libandroid_runtime.so`, rozbalený adresář systému nebo `system.img` / `super.img`. Nic z obrazu se nespouští. Verdikt pro každou knihovnu: `INFECTED-KNOWN`, `INFECTED-VARIANT` (nahlaste jako nový build), `NEUTRALISED`, `NOT DETECTED`. Volitelně YARA pravidla přes `--yara-rules`. |
+| [`tools/gen-iocs.py`](tools/gen-iocs.py), [`ioc/`](ioc/) | Vygeneruje strojově čitelné seznamy IOC `ioc/iocs.json` a `ioc/iocs.csv` z [`IOC.md`](IOC.md) (`--check` selže, pokud jsou commitnuté soubory zastaralé). |
+| [`tools/gen-blocklists.py`](tools/gen-blocklists.py), [`blocklists/`](blocklists/) | Vygeneruje formáty DNS blocklistu v `blocklists/` z `blocklists/domains.txt` (`--check` jako výše). |
+| [`tools/find-open-adb.sh`](tools/find-open-adb.sh) | Sken vlastní privátní podsítě jen pro čtení (CIDR, /16 nebo menší, např. `192.168.0.0/24`) na hosty poslouchající na TCP 5555. Až když se adb připojí, přečte `ro.product.model` a `ro.debuggable`. Nalezený box nejdřív izolujte, teprve pak se k němu připojujte (§2, §3). |
+| [`tools/harden.sh.template`](tools/harden.sh.template) | Volitelný zpevňující hook volaný z `factoryreset.sh`: firewall pro 5555 / 5037 (jen povolený zdroj) a omezený `su`. Volatilní, idempotentní, při selhání se vrátí k původnímu `su` (§8.6). |
+| [`tools/decode_badbox_strings.py`](tools/decode_badbox_strings.py) | Offline dekodér obfuskovaných řetězců payload DEXu (Base64 + XOR, AES pro URL C2, vrstvy DES a `authcode`). Pracuje jen s textem, který jste už vytěžili, neotevírá žádné spojení, domény vypisuje defangované, pokud nedáte `--raw`. Režimy: `strings <smali-dir>`, `urls`, `selftest`. |
+| [`KNOWN-BUILDS.md`](KNOWN-BUILDS.md), [`rules/`](rules/), [`SECURITY.md`](SECURITY.md) | Nejsou to nástroje. Otisky ověřených buildů, pravidla Suricata (`badbox.rules`) a YARA (`badbox-loader.yar`) a postup, jak nahlásit chybu nebo nový build. |
 | [`tools/test_patch_watchdog.sh`](tools/test_patch_watchdog.sh) | Jednorázový test na boxu: bind mount + restart zygote + hlídač, který při selhání rebootuje (`GW=<ip-brány>` pro ping). |
 | [`tools/factoryreset.sh.template`](tools/factoryreset.sh.template) | Trvalá verze pro `/mnt/vendor/tee`, která se při selhání sama vypne (doplnit `__ORIG_SHA__` / `__PATCH_SHA__`). |
 | [`tests/test_find_badbox_trigger.py`](tests/test_find_badbox_trigger.py) | `python3 -m unittest discover -s tests`. Testy dekodéru nepotřebují binárky. Pro end-to-end kontrolu nastavte `BADBOX_LIB_DIR` na složku s vlastními kopiemi obou knihoven výše. |
@@ -803,7 +815,307 @@ Zvažovali jsme háček nepopisovat. Zveřejňujeme ho, protože ho najde každ�
 výrobce (`grep -r factoryreset /vendor/etc/init`), protože útočník s rootem má jednodušší možnosti
 a protože majitelé těchto boxů potřebují vědět, že reset tenhle oddíl nevyčistí [A].
 
-## 8. Bezpečnostní a právní poznámka
+### 7.11 Co payload dělá (statická analýza)
+
+Předchozí text vysvětluje, jak se loader dostane dovnitř a jak ho zastavit. Tato podsekce
+popisuje, co dělá samotný dešifrovaný `dexData`, z čtení jeho kódu (jadx + baksmali;
+**nic se nespouštělo a neodešel žádný síťový požadavek**). Značky: [V] = přečteno přímo v kódu
+nebo dekódováno našimi skripty, [E] = veřejná threat intel, [A] = předpoklad. Názvy jsou
+obfuskované (`com.jar.a`, `.b`, `.c`, …); pravé názvy tříd jsou v komentářích jadx
+`compiled from:`. Dekodér je `tools/decode_badbox_strings.py`, detekční pravidlo pro knihovnu
+`rules/badbox-loader.yar` (viz [`IOC.md`](IOC.md), Detection rules).
+
+**Loader jen v paměti.** [V] Na SDK ≥ 26 nativní část XORuje `dexData` hodnotou `0x2f` přímo
+v privátní `.data` knihovny, zkopíruje ho do `byte[]`, obalí `ByteBuffer` a z něj vytvoří
+`DexFile` (SDK ≥ 29 používá konstruktor s `ByteBuffer[]`). **Na disk se nezapisuje nic**,
+takže ve filesystému není žádný `.dex`/`.jar` k nalezení. Dočasný soubor zapisuje jen
+SDK < 26 (§7.2). Nativní třída `com.jar.api.Native` má dvě nativní metody: `ooa(String)`
+přečte libovolný soubor a udělá z něj `ClassLoader` (pro stažené pluginy, bez `dex2oat`)
+a `oob(int)`, která vždy vrací `true`. Nativní část nemá žádné kontroly času, sítě ani
+existence souboru, jen podmínky hlavního vlákna a stavového automatu z §7.2.
+
+**`Main` a `SysThread` v `system_server`.** [V] `com.jar.app.Main.main()` běží v každém
+forknutém procesu. Bez Looperu přečte `/proc/<pid>/cmdline` a je-li proces `zygote`,
+`zygote64` nebo `system_server`, po 1 s se spustí znovu. S Looperem počká 10 s a jen
+v `system_server` spustí daemon vlákno `SysThread`. V každém jiném procesu spustí klientskou
+smyčku, která se každé 2 s pokouší připojit k binderu `PlugManager`. `SysThread` čeká na
+službu `activity`, na `ActivityManagerService.mSystemReady` a na to, až se v
+`getRunningAppProcesses` objeví HOME launcher, takže nic nezačne, dokud nenaběhne UI boxu.
+Teprve potom zaregistruje své služby a spustí cloudovou logiku.
+
+**Binder `PlugManager`.** [V] `com.jar.app.d` (`IPlugManager.Stub`) se registruje do
+`ServiceManager` jako `PlugManager`, se záložním sticky broadcastem (akce
+`com.action.superlog`, extra `SuperLogClient`). Vedle něj jsou `PServiceM` (vlastní registr
+služeb, `SManager`, akce `com.action.SManager`), `BaseInfo` (IMEI, IMSI, UUID, ID kanálu pro
+pluginy) a `PermissionsM` (udělení/odebrání runtime oprávnění). Obě akce broadcastů se
+přidají do `PackageManagerService.mProtectedBroadcasts`, aby je směl poslat jen `system`,
+a po použití se zase odeberou. Klient v libovolném procesu se připojí voláním
+`a(IPlugCallBack)`. Jediná metoda zpětného volání je `(dexPath, mainClass, key)`: „načti tento
+DEX a zavolej jeho statickou `main()`“.
+
+**Zásahy do systému.** [V kód]
+- **Hook tabulky procesů v AMS.** `SparseArray` se všemi procesy (`mPidsSelfLocked` na
+  SDK < 29, `ActivityManagerService$PidMap.mPidMap` na SDK ≥ 29) se přes `sun.misc.Unsafe`
+  nahradí podtřídou, jejíž `put()` volá zpět s každým novým PID a `ProcessRecord`. Payload tak
+  vidí každý spuštěný proces.
+- **Oprávnění.** `PermissionsM` / `com.jar.e.k` zapisují do vnitřních struktur
+  `PackageManagerService` (`mSettings`, `mPermissions`, `grantedPermissions`,
+  `getPermissionsState`, `writeRuntimePermissionsForUserLPr`): libovolné oprávnění libovolnému
+  balíčku, bez dialogu. Jaké oprávnění a komu, určuje plugin [A].
+- **`setenforce 0`.** Když plugin cílí na proces `zygote`, spustí se
+  `Runtime.exec("setenforce 0")` a pak se přes `LocalSocket("zygote")` zapíše řetězec `PID`
+  (co s ním zygote dělá, je v nativním kódu, který jsme netrasovali [A]). Zda SELinux skutečně
+  přejde do permissive, závisí na právech procesu a na politice SELinuxu; nepozorovali jsme to.
+- **`chcon`.** Před předáním pluginu se na plugin a jeho adresář spustí
+  `chcon u:object_r:apk_data_file:s0 <cesta>`, aby ho směly načíst cizí procesy.
+- **Obejití hidden API** (`VMRuntime.setHiddenApiExemptions`, na SDK ≥ 30 přes trik s `Unsafe`)
+  a `CoreClassLoader` delegující na loadery `system_server`, takže pluginy vidí třídy frameworku.
+
+**Sbíraná data.** [V kód, hodnoty A] Náhodné UUID (v `/data/local/tmp/.uuid` a v prefs), IMEI
+(`getDeviceId`, podle kanálu fallback `android_id`), IMSI, Android ID, MAC (`eth0`/`wlan0`,
+i přes `cat /sys/class/net/wlan0/address` a `busybox ifconfig`), IP a stav Wi-Fi,
+`Build.MODEL/BRAND/MANUFACTURER`, `SDK_INT`, balíček HOME launcheru, `vcode`, `channel`.
+**Nevypisuje** nainstalované aplikace: jen launcher, existenci balíčku zadaného serverem
+(`getPackageInfo(pname)`), seznam běžících procesů a `processName` každého nového procesu.
+Události a pády (kódy `CR`, `LV`, `TM`, `DA`, `MS` a čtyři čítače) se ukládají do
+`/data/system/Corejava/…/e.l` a odesílají jako `&log=`.
+
+**Protokol C2.** [V řetězce a šifry, A zpracování odpovědi]
+- **Endpoint:** prosté `http://cbphe[.]com/terminal/client/<endpoint>`, port 80, bez TLS. URL
+  jsou uložena AES-šifrovaně v `com.jar.c.c`. Endpointy: `register`, `eventinfo`,
+  `eventReport`, `apiInfo` a `plugreport` (definovaný, ale nic v tomto DEXu ho nevolá).
+  `register` zapíše zařízení na server (`registerstatus` `400` = hotovo), `eventinfo` se ptá na
+  politiku logování, `eventReport` nahrává události a log, `apiInfo` stahuje strategii a seznam
+  pluginů.
+- **Požadavek:** HTTP POST, `Content-Type: text/xml`, timeout 30 s, **bez `User-Agent`**
+  (výchozí Java) a vlastní hlavičky `vcode: 1`, `channel: T10201`, `launchername`, `imei`,
+  `brand`, `manufacturer`, `model`, `sdk`, `uuid`, `androidId`. Tělo je
+  `data=<URL-kódované Base64(DES-CBC(JSON))>`, JSON opakuje tatáž pole zařízení. [A: přesné
+  pořadí hlaviček a zda `application/x-www-form-urlencoded` přepíše `text/xml`]
+- **Čtyři vrstvy šifrování:** (A) řetězce: Base64 a XOR klíčem `sijifniwu9nwnfl`; (B) C2 URL:
+  vrstva A, pak Base64 a AES-128/ECB s klíčem uloženým v `com.jar.b.a`; (C) tělo požadavku:
+  DES/CBC, klíč = IV = 8 bajtů natvrdo v DEXu; (D) odpověď serveru: `authcode` ve stylu
+  Discuz (RC4), klíč `T10201`, tedy ID kanálu. A, B a C jsme dekódovali a C proběhl round-tripem;
+  D je v dekodéru implementována podle kódu, ale s reálnou odpovědí nikdy neověřena [A].
+  Klíče jsou v `tools/decode_badbox_strings.py`; nejsou tajné, jsou uvnitř každé nakažené ROM.
+- **Odpověď:** JSON s `errno`, `strategy` (`debug`, `nexturl`, `nexttime`) a `list`
+  položek `{id, vc, status, md5, url, pname, vc_switch}`. `strategy.nexturl` se uloží (AES)
+  do prefs, ale tento DEX ji nikdy nečte zpět [V], takže náhradní adresu C2 musí použít něco
+  jiného [A].
+- **Rytmus** (konstanty v `com.jar.app.e`): první úloha 30 s po startu, seznam pluginů každých
+  30 min, hlášení událostí každých 10 min, kontrola každých 90 s a opakování při každém
+  `CONNECTIVITY_CHANGE`. Pozorovaná perioda ~30 min (§7.2) odpovídá první z nich. [A: která
+  konstanta řídí který požadavek]
+- **Větev HTTPS:** vestavěný self-signed certifikát RSA-1024 (`CN=saee`, `ST=singapore`,
+  platný 2020-12-12 až 2030-12-10) se v jednom režimu pinuje; v druhém klient důvěřuje každému
+  certifikátu a hostname. Žádná URL v tomto DEXu nepoužívá HTTPS, větev se tedy uplatní jen pro
+  adresy z odpovědi serveru [A].
+
+**Životní cyklus pluginů.** [V kód, obsah pluginů neviděn]
+1. `list` od serveru pojmenuje plugin (`id`, `md5`, `url`, volitelně `pname`).
+2. DEX stáhne `url` HTTP GETem, spočítá **MD5** a při neshodě soubor smaže (kontrola
+   integrity, ne autentizace: seznam přichází po prostém HTTP).
+3. Soubor se dekóduje vlastním **XOR + rotací** (klíč: 8 znaků odvozených z názvu složky),
+   rozbalí se jako **ZIP** s heslem složeným ze tří obfuskovaných kusů a uloží pod
+   `/data/system/Corejava/` (přípony `.dex`, `.json`, `.make`, `.png`, `.temp`; `.png`/`.make`
+   vypadají jako maskování [A]).
+4. JSON `{"task":[{"pname","main","targetProc":[…]}]}` se změní na `PluginConfig`: **server
+   rozhoduje, v jakých procesech, včetně `zygote`, se který plugin spustí.** Neprázdné `pname`
+   znamená, že plugin běží jen při nainstalovaném balíčku.
+5. `PlugManager` plugin přeznačí (`chcon`) a zavolá `IPlugCallBack.a(dexPath, main, key)`
+   v cílovém procesu, který ho načte přes `Native.ooa()` (SDK ≥ 26) nebo `DexClassLoader`
+   a zavolá `main()`. Pluginům je k dispozici shellový helper (`Runtime.exec`) [A].
+
+**Co v tomto DEXu *není*.** [V, negativní grep] Žádný naslouchající socket ani `ServerSocket`
+(jediný `LocalSocket` je ten na zygote), žádná proxy služba (`java.net.Proxy` jen jako odchozí
+WAP fallback), žádná instalace APK, žádné `startService`/`am start`, žádné klikání ani
+automatizace UI (`MotionEvent`, `Instrumentation`, `AccessibilityService`, `WebView`), žádné
+reklamní SDK, žádný zápis do `Settings.*` a žádné kontroly emulátoru, debuggeru, rootu či
+Fridy. Rezidenční proxy, reklamní a klikací podvody z veřejných zpráv o BADBOX tedy musí dělat
+**stažené pluginy**, které jsme neviděli [A, odvozeno z architektury; §7.2 a zprávy HUMAN /
+Trend Micro v [E]]. Ani perzistence tu není: DEX nemá boot receiver ani alarm. Přežití
+restartu zajišťuje spoušť v knihovně (§7.2).
+
+**Proč oprava z §7 stačí.** [V staticky, §7.6 ověřeno na zařízeních] Payload má jedinou
+cestu dovnitř: vložený `blx` v `println_native`. Po jeho nahrazení `nop nop` se
+`__android_log_buf_read` nikdy nezavolá, takže nic nedešifruje `dexData`, neexistuje žádný
+`DexFile` ani `CoreClassLoader`, `Main.main()` neběží nikde a `SysThread`, `PlugManager`, hooky,
+`setenforce 0` ani požadavky na C2 nikdy nenastartují. Ani pluginy se nemají jak spustit,
+protože je načítá jen tento DEX [A]. Šifrovaný payload **zůstává v knihovně**: export `dexData`
+i kód `__android_log_buf_read` tam jsou dál, a tedy i detekce (`rules/badbox-loader.yar`). To
+je v pořádku, jsou to mrtvá data. Soubory z dřívějších běhů (`/data/system/Corejava/`,
+`open_preference.xml`, `/data/local/tmp/.uuid`) zůstanou, dokud je neodstraníte (§4.3).
+
+**Omezení.**
+- **Jediný build.** Je to jeden DEX (169 364 B, SHA-256 v §7.8), shodný v obou ověřených
+  buildech. Jiné buildy BADBOX se mohou lišit kanálem, klíči, doménami i kódem.
+- **Pluginy neviděny.** Nemáme vzorek pluginu a neodeslali jsme žádný síťový požadavek (nic se
+  nespouštělo), takže „co dělají pluginy“ je [E] / [A] a server může různým zařízením či
+  v různou dobu posílat jiný kód.
+- **Nativní část jen čtena.** Role `Native.oob` a to, co zygote udělá s `PID`, nejsou
+  trasovány; dekódování odpovědi (vrstva D) a to, že `setenforce 0` zabere, se na běžícím
+  systému nikdy nepotvrdilo.
+- **Ne verdikt nad celou ROM.** Další zadní vrátka v témže firmwaru jsou v §7.7.
+
+## 8. Případová studie: třetí kus v karanténě bez Internetu (zpevnění, audit)
+
+Třetí A95X F3 Air II, stejný build ROM jako druhý kus (`userdebug/test-keys`, `eng.lsh.20240307`, Android 11,
+SELinux permissive už z cmdline bootloaderu) [V]. Je ve Wi-Fi karanténě **úplně bez Internetu** (odchozí TCP se
+zahazuje bez RST). Neutralizace z §7 už byla nasazená, tahle kapitola popisuje, co se udělalo a našlo navíc.
+Všechny změny jsou vratné a přesný příkaz pro návrat je zapsaný u každé z nich.
+
+### 8.1 Levné, vratné zpevnění [V]
+
+| Změna | Návrat |
+|---|---|
+| `pm disable-user --user 0` u zbytků z výroby a testování, které nikdo nepotřebuje: `com.droidlogic.appinstall`, `com.DeviceTest`, `com.cyx.colorledsetting`, `com.droidlogic.mediacenter`, `com.droidlogic.miracast`, `com.android.dynsystem`, `com.droidlogic.exoplayer2.demo`, `com.android.camera2` | `pm enable <balík>` |
+| `settings put secure install_non_market_apps 0` | vrátit na `1` |
+| `appops set <balík> REQUEST_INSTALL_PACKAGES deny` pro každý nainstalovaný prohlížeč a přehrávač (preventivně, žádný ho nedeklaruje) | `appops reset <balík>` |
+| `settings put global private_dns_mode off` (nic se nesmí překládat mimo router) | `settings delete global private_dns_mode` |
+
+Záměrně nechané: Play/GMS, WebView, PackageInstaller, klávesnice a systémové služby `com.droidlogic` (je tam
+HDMI-CEC). Jejich vypnutí box rozbije a žádnou díru nezavře. Všechna tahle nastavení i patch z §7 přežily dva
+reboty [V].
+
+### 8.2 Zamčený bootloader neznamená ověřený systém [V]
+
+Bootloader hlásí `ro.boot.flash.locked=1` a `verifiedbootstate=green`. Čtení oddílů říká něco jiného:
+
+- `vbmeta_a` má příznaky AVB `0x00000002` (`VERIFICATION_DISABLED`). Příznaky jsou big-endian `uint32` na
+  offsetu 120 hlavičky (`dd if=/dev/block/by-name/vbmeta_a bs=1 skip=120 count=4 | od -An -tx1`).
+  `vbmeta_system_a` má `0`.
+- Žádné dm-verity nebylo připojené (`grep -c verity /proc/mounts` vrací `0`), jen `dm-linear`.
+- ROM je podepsaná testovacími klíči, `su` je setuid root a SELinux je permissive z cmdline.
+
+„Locked / green“ tedy říká jen, že je bootloader zamčený. Cokoli, co umí zapisovat do oddílu, přežije
+reboot, a oddíly bootloaderu `mmcblk0boot*` měly `force_ro=0` [V]. Proto je důležitý §7.10 a proto zůstává
+úprava uvnitř jediného malého oddílu `tee`, který je už teď zapisovatelný hook pro roota.
+
+### 8.3 Audit hooků: `tools/audit-init-hooks.sh`
+
+Vendorský hook za §7.5 je *visící* služba s právy roota: init má spustit soubor, který na image není, na oddílu,
+do kterého může zapisovat každý s rootem. Je jediný? Read-only audit (`tools/audit-init-hooks.sh`, §7.9)
+projde každý řádek `service` v každém `*.rc`:
+
+- Na zapisovatelný oddíl míří **jediná** služba: `factoryreset -> /mnt/vendor/tee/factoryreset.sh` [V].
+- Ostatní chybějící binárky (`boringssl_self_test*`, `hdcp_tx22`, `pppoe_wrapper`, recovery `remotecfg*`) jsou
+  nepoužívané funkce na read-only image. `adbd` jen vypadá, že chybí, protože ho Android 11 nese v APEXu.
+  `vendor_flash_recovery -> /vendor/bin/install-recovery.sh` visí taky, ale na read-only vendor image. Týká se
+  jen toho, kdo umí přepsat `super`, a to root umí [A].
+- Oddíl `tee` obsahuje právě tu úpravu (`factoryreset.sh`, `lar.so`, `patch.log`) a `mountinfo` ukazuje
+  `lar.so` bind-mountnutý přes `/system/lib/libandroid_runtime.so` z `/dev/block/tee`. Audit pusťte po každé
+  OTA a resetu: nový soubor tady nebo změněný `sha256` těchto dvou je to, čeho si všímat.
+- `/mnt/vendor/param` obsahuje jen `logo/` a `pq/`, `factory` je prázdný. Záznam z druhého buildu
+  v `init.ap201.rc` (§7.5) na tomhle image neexistuje [V].
+
+### 8.4 Síťový povrch karantény [V]
+
+Čteno z boxu samotného (`/proc/net`, `logcat`, `dumpsys`), nic se neskenovalo zvenku:
+
+- Jediný naslouchající TCP port je **5555** (`adbd`, bez autentizace, `su` dává root). UDP: mDNS 5353
+  (`mdnsd`, žádné registrované služby) a DHCP. Neběží SSDP/UPnP, DLNA, HTTP ani cast receiver.
+- Odchozí pokusy jsou jen na Google na TCP/443 (Play a GMS), karanténa je zahazuje. DNS jde jen na router.
+  V `build.prop` ani `hosts` žádná natvrdo zadaná doména nebo IP.
+- Bluetooth je zapnutý a nic není spárované. Pokud ho nepoužíváte, vypněte ho.
+
+Jediná skutečná díra je tedy ADB na 5555. Je to uváděná cesta šíření botnetu Kimwolf na Android TV boxy
+([E] Krebs 2026-01-02, XLab 2025-12-17). Izolace karantény ostatní klienty drží stranou, ale zbytku LAN box
+pořád dává root. Až s boxem skončíte: `adb shell settings put global adb_enabled 0`. Vypne USB i TCP a přežije
+reboot. Zpět jde zapnout jen z Developer options na samotném boxu, ovladačem [A: na tomhle kusu netestováno,
+stejný build jako kus, kde to ověřeno bylo].
+
+### 8.5 Co zůstává otevřené
+
+- ADB na 5555 (§8.4), dokud ho nevypnete. Zásah na úrovni ROM (`service.adb.tcp.port` je natvrdo v read-only
+  `/vendor/build.prop` a `setprop` se při bootu přepíše) je bez přepsání vendor image mimo dosah.
+- Zbytky od výrobce zůstávají na read-only image. `Yoostore_2.0.apk` leží v `/system/pre_app` a
+  `DeviceTest_CYX` (system UID) v `/system/priv-app` [V]. Obchod, klient Abup/Adups FOTA a dva OTA updatery jsou
+  jen *odinstalované pro user 0* (`pm list packages -u` je pořád vypíše), takže jsou vypnuté, ne smazané. Factory reset je může
+  vrátit [A]. Po každém resetu znovu spusťte kontroly z §8.1 a `tools/detect.sh` a jejich hosty držte
+  zablokované na okraji karantény (`IOC.md`).
+- Do oddílů umí zapisovat cokoli s rootem, verifikace `vbmeta` je vypnutá a oddíly bootloaderu jsou zapisovatelné
+  (§8.2). Box berte jako nedůvěryhodný: nechte ho v karanténě a používejte ho jen na to, o co vám nejde [A].
+- Nezkontrolováno: jestli je na S4 zapnutý eFUSE secure boot, se nekontrolovalo, takže není známo, jestli výměna
+  bootloaderu box nezničí ([E] jedno hlášené zničení, `SOURCES.md`).
+
+### 8.6 Druhý kus na jiném buildu firmwaru: co se přeneslo a co ne
+
+Další A95X F3 Air II stejné rodiny ROM, ale na **jiném buildu firmwaru** než kus z §8.1 až §8.5 (říkejme mu
+druhý kus, build 1). Spravuje se z jednoho hostitele `<mgmt-host-ip>` v běžné LAN, box je na `<box-ip>`.
+Každý krok byl zalogovaný i s příkazem pro návrat.
+
+**Neutralizace se mezi buildy nepřenáší [V].** Jeho `libandroid_runtime.so` má SHA-256
+`fc60d539907e0e41bcb0ec9ddd3b09e93357f0807c61405d3ff17c0d7d2bd259`, vložené volání je na `0x67ed4`
+(`9f f0 2c ed`) a záplatovaná kopie (`00 bf 00 bf`) má SHA-256
+`ef0839ec57b2e0fb87bbc7268b7f22157f67fa40c3a067205cbd736d3b9b1d44`. Princip je přesně §7 (bind mount přes knihovnu,
+restart zygote, perzistence přes `tee` hook z §7.5). Ale offset, původní bajty i oba hashe jsou **per build**:
+`ORIG_SHA` / `PATCH_SHA` v `factoryreset.sh` z jiného buildu udělají ze skriptu záměrně no-op (§7.5) a offset z jiného
+buildu by přepsal špatnou instrukci. Na knihovně každého kusu pusťte `tools/find_badbox_trigger.py` [V]. Výsledek po
+studeném bootu: 0 DEX mapování v zygote a `system_server`, `patch.log` OK [V].
+
+**Zjištění, která kus z §8 neukázal:**
+
+1. **`su` nekontroluje UID [V].** Z UID aplikace (aplikace TV poskytovatele, uid 10059) vrátilo `su 0 id`
+   `uid=0(root)`. Root získá jakákoli nainstalovaná aplikace.
+2. **`chmod` na `su` uvnitř `/system` nejde [V].** `mount -o remount,rw /` selže s
+   `unsupported optional features (4000)`, tedy s vlastností ext4 `shared_blocks`. Obcházení nehledejte; bit `su` se řeší mountem, ne `chmod`em.
+3. **Na 5037 poslouchá druhý `adbd` [V]**, nalezený přes `nmap -p-` z řídicího hostitele (otevřené jen 5037 a 5555;
+   UDP top 50 nic). Jako transport použitelný není (`adb connect <box-ip>:5037` skončí `offline`, `nc` dostane
+   `FAIL0006closed`) [V], ale je to listener mimo firewall napsaný jen pro 5555. Jestli ho jiný klient někdy využije,
+   není známo [A].
+
+**Co se udělalo místo toho [V]: `tools/harden.sh.template`.** Dvě volatilní opatření spouštěná z `tee` hooku
+(`factoryreset.sh`, §7.5) při každém bootu:
+
+- **Firewall ADB.** V `iptables` `INPUT`: `-p tcp --dport 5555 ! -i lo ! -s <povolená> -j DROP`, totéž pro 5037
+  a prosté DROP obou portů v `ip6tables`. Pravidla se před `-I` kontrolují přes `-C`, takže se opakovaným
+  během nehromadí.
+  **Restart zygote tato pravidla na tomhle buildu smaže [V]**, takže hook musí běžet na
+  začátku `factoryreset.sh` **a znovu po restartu zygote**, ne jen jednou za boot.
+  Falsifikační test: tvar pravidla se nejdřív zkusil na nepoužívaném zkušebním portu (5556) a spojení bylo zahozeno [V],
+  protože samotný výpis `iptables -S` je zelený i pro pravidlo, které nic nezachytí.
+- **Omezený `su`.** Skript zkopíruje `su` do tmpfs (`/dev/su.r`, `4750 root:shell`), `mount -o bind` přes
+  `/system/xbin/su` a pak `mount -o remount,bind,suid`. Remount je nutný, protože oddíl `tee` je `nosuid` a kopie
+  na `tee` by setuid bit neudržela (proto kopie do tmpfs) [A]. Skript pak **ověří**, že uid 2000 (shell) pořád
+  dostane root, a při selhání kontroly nebo kteréhokoli kroku se **vrátí k původnímu `su`** (`umount`). Ověřeno: shell
+  na root funguje; UID aplikace dostane `can't execute: Permission denied` [V]. Po rebootu log hlásí
+  `su restricted OK`, firewall na 5555 i 5037, `patch.log` OK, 0 DEX v zygote [V].
+
+Limity [A]: je to zmírnění, ne oprava. Root pro `adb shell` z povoleného hostitele dál funguje; to, co už běží jako
+root, ani útočník v LAN, který na stejném L2 segmentu podvrhne `<mgmt-host-ip>`, pravidlo podle zdrojové adresy
+nezastaví. Bind-mountovaný `su` je jen mount, takže zmizí, pokud se `factoryreset.sh` nespustí. Šablonu držte
+krátkou a čitelnou, jak říká §7.10, a při auditu kontrolujte sha256 všech souborů na `tee`.
+
+### 8.7 Zbývající útočný povrch po zpevnění
+
+Co zbývá po §8.1 až §8.6, ze statické analýzy firmwaru a vendor APK (pro tento seznam se na boxu nic nespouštělo).
+Úrovně jako všude: [V] ověřeno, [A] předpoklad.
+
+- **Bluetooth je zapnutý [V]; je to jediný vstup mimo IP síť.** Chyba v Bluetooth komponentě potřebuje jen dosah rádia,
+  ne cestu k boxu, takže karanténa ani pravidla firewallu ji neovlivní. Pokud není spárovaný žádný ovladač,
+  vypněte ho: `svc bluetooth disable` a `settings put global bluetooth_on 0`. Nedělejte to, když je spárovaný
+  Bluetooth ovladač, jinak o něj přijdete. Zda se konkrétní Bluetooth CVE na tento build vztahuje, jsem netestoval [A].
+- **Ovladač Mali GPU `mali_kbase` DDK r25p0 (Bifrost) je nepatchovaný [A].** Mali ovladače jádra mají dlouhou historii
+  lokálních eskalačních chyb, takže aplikace, která už na boxu běží, má reálnou cestu k eskalaci. Verze ovladače je
+  z boxu; že mu chybí příslušné opravy, je odvozeno ze stáří buildu, netestováno [A].
+- **Jádro 5.4.125 bez `nf_tables` a `user_ns` v configu [A, úsudek z `config.gz`].** Tím odpadá rodina lokálních chyb
+  `nf_tables` i cesta přes user namespace k `CAP_NET_ADMIN`, kterou většina z nich potřebuje. Je to čtení configu, ne test
+  exploitu, a vendor mohl zpětně portovat nebo odstranit další kód, který jsem nekontroloval [A].
+- **Tři vendor komponenty zůstávají na read-only image a vyplatí se je vypnout pro uživatele 0:**
+
+| Balíček | Proč | Příkaz |
+|---|---|---|
+| `com.abupdate.fota_demo_iot` | OTA klient se system UID. Balíček se ověřuje jen MD5 a podpisem veřejným testovacím klíčem AOSP, takže kdo ovládá vendor backend (nebo dokáže balíček doručit), může zapsat systém [A u zneužitelnosti; V u ověřovacího kódu]. | `pm disable-user --user 0 com.abupdate.fota_demo_iot` |
+| `com.tvbox.yoostore` | Obchod s aplikacemi přes čisté HTTP; hash staženého APK se nikdy nekontroluje (pole existuje, žádný kód ho nečte). Útočník na cestě může nabídnout libovolné APK; instalaci musí ještě potvrdit uživatel. | `pm disable-user --user 0 com.tvbox.yoostore` |
+| `com.DeviceTest` | Továrně testovací aplikace, system UID, exportovaný receiver: kterákoli lokální aplikace může spustit smyčku restartů nebo smazat data jiné aplikace (lokální DoS). | `pm disable-user --user 0 com.DeviceTest`, **až po kontrole níže** |
+
+  Box po tomhle nedostává vendor OTA, což je záměr. **Před `com.DeviceTest`:** při každém bootu také nastavuje
+  příznaky provisioningu. Přečtěte `adb shell settings get secure tv_user_setup_complete` a
+  `adb shell settings get global device_provisioned`; obojí musí vypsat `1`, jinak ho nechte zapnutý (mohl by se vrátit
+  úvodní průvodce). Zároveň přestane DeviceTest při bootu přidělovat obchodu a několika dalším vendor aplikacím
+  oprávnění navíc. Po aktualizaci systému nebo factory resetu znovu ověřte, že jsou všechny tři vypnuté (§8.5).
+
+## 9. Bezpečnostní a právní poznámka
 
 Sahejte jen na zařízení a sítě, které **vlastníte**. Vše tady počítá s vaší vlastní LAN,
 vaším routerem a vaším boxem.

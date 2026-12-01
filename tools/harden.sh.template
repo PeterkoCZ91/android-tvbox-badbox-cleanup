@@ -1,0 +1,56 @@
+#!/system/bin/sh
+# harden.sh.template -- optional hardening hook, called from factoryreset.sh
+# (tools/factoryreset.sh.template) on the `tee` partition. README section 8.6.
+#
+# ONLY for your own device. NO WARRANTY. Read every line before you deploy it.
+#
+# What it does:
+#   1. Firewall: TCP ports in PORTS (stock adbd on 5555 and a second adbd listener
+#      on 5037) accept connections only from loopback and from ALLOW; IPv6 is dropped.
+#   2. Restricted su: the stock setuid `su` runs for ANY app (no UID check). This
+#      copies it to tmpfs, makes it 4750 root:shell, bind-mounts it over the system
+#      path and verifies that shell -> root still works. If anything fails, it
+#      unmounts again (fail open to the stock state, not to a broken box).
+#
+# Both parts are volatile (iptables rules, a mount); they must be re-applied on every
+# boot AND after every zygote restart, because restarting zygote wipes the rules on
+# these builds. So call this script from factoryreset.sh at the start and again after
+# the zygote restart. It is idempotent.
+#
+# Usage: edit ALLOW (the management host that may use ADB), then deploy next to
+# factoryreset.sh. Disable by renaming it (harden.sh.off) and rebooting.
+
+ALLOW="<mgmt-host-ip>"        # the only non-loopback source allowed to reach ADB
+PORTS="5555 5037"
+SU=/system/xbin/su            # check the path on your build
+SU_COPY=/dev/su.r             # /dev is tmpfs and mounted suid; `tee` is nosuid
+LOG="${0%/*}/harden.log"
+
+log() { echo "$(date '+%F %T') harden: $*" >> "$LOG"; }
+
+# --- 1. firewall (check first with -C so repeated runs do not stack rules) ---
+for P in $PORTS; do
+  iptables -C INPUT -p tcp --dport "$P" ! -i lo ! -s "$ALLOW" -j DROP 2>/dev/null ||
+    iptables -I INPUT 1 -p tcp --dport "$P" ! -i lo ! -s "$ALLOW" -j DROP
+  ip6tables -C INPUT -p tcp --dport "$P" ! -i lo -j DROP 2>/dev/null ||
+    ip6tables -I INPUT 1 -p tcp --dport "$P" ! -i lo -j DROP
+done
+N4=$(iptables -S INPUT | grep -c -E "dport ($(echo "$PORTS" | tr ' ' '|'))")
+N6=$(ip6tables -S INPUT | grep -c -E "dport ($(echo "$PORTS" | tr ' ' '|'))")
+log "firewall: $N4 v4 and $N6 v6 rules, allow=$ALLOW"
+
+# --- 2. restricted su (only group shell may run it) ---
+if ! grep -q " $SU " /proc/mounts; then
+  if cp "$SU" "$SU_COPY" && chown 0:2000 "$SU_COPY" && chmod 4750 "$SU_COPY" &&
+     mount -o bind "$SU_COPY" "$SU" && mount -o remount,bind,suid "$SU"; then
+    # check: uid 2000 (shell) must still reach root
+    R=$("$SU" 2000 sh -c "$SU 0 id 2>&1 | head -1" 2>&1 | head -1)
+    case "$R" in
+      uid=0*) log "su restricted OK (shell -> root works)" ;;
+      *) umount "$SU"; log "su restrict FAILED, reverted: $R" ;;
+    esac
+  else
+    umount "$SU" 2>/dev/null
+    log "su restrict step failed, reverted"
+  fi
+fi

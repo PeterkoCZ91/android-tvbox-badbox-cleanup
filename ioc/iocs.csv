@@ -1,0 +1,41 @@
+type,value,role,confidence,source
+domain,adc.flyermobi.com,c2-domain,public-intel,IOC.md#Network
+domain,cbphe.com,c2-domain,verified,IOC.md#Network
+domain,cbpheback.com,c2-domain,public-intel,IOC.md#Network
+domain,dcylog.com,c2-domain,public-intel,IOC.md#Network
+domain,flyermobi.com,c2-domain,public-intel,IOC.md#Network
+domain,peonyfast.com,c2-domain,public-intel,IOC.md#Network
+domain,pro.qazwsxedc.xyz,c2-domain,public-intel,IOC.md#Network
+domain,ycxrl.com,c2-domain,public-intel,IOC.md#Network
+url-path,/terminal/client/apiInfo,c2-path,verified,IOC.md#Network
+url-path,/terminal/client/eventReport,c2-path,verified,IOC.md#Network
+url-path,/terminal/client/eventinfo,c2-path,verified,IOC.md#Network
+url-path,/terminal/client/plugreport,c2-path,verified,IOC.md#Network
+url-path,/terminal/client/register,c2-path,verified,IOC.md#Network
+sha256,422a6ec84ea74a33bd1f8ece32b7c3ddd554d82703d8a65045cd5309a9869516,decrypted-payload,verified,IOC.md#Hashes
+sha256,61609d67762922a390bf4c5ccc2b5ed43c1980a6777a0152e9a49c5b96d0d623,tls-cert-fingerprint,verified,IOC.md#Network
+sha256,b452176e4d8bb42398d5538c7c65ea5fee959e956bd6030e5f838ecdbff1d83d,neutralised-library,verified,README.md#7.8
+sha256,bb52d2278dcee4cb5a0ffc096ea5bdb6290a0c427b9760f402ba61c873ed6e21,infected-library,verified,IOC.md#Hashes
+sha256,ef0839ec57b2e0fb87bbc7268b7f22157f67fa40c3a067205cbd736d3b9b1d44,neutralised-library,verified,IOC.md#Hashes
+sha256,fc60d539907e0e41bcb0ec9ddd3b09e93357f0807c61405d3ff17c0d7d2bd259,infected-library,verified,IOC.md#Hashes
+file-path,/data/local/tmp/.uuid,payload-install-id,verified,IOC.md#On the device
+file-path,/data/system/Corejava/,plugin-directory,verified,IOC.md#On the device
+file-path,/data/system/shared_prefs/open_preference.xml,payload-state,verified,IOC.md#On the device
+file-path,/system/lib/libandroid_runtime.so,infected-library-location,verified,IOC.md#On the device
+file-path,system@framework@xlogd[.]jar@classes[.]jar,legacy-drop-path-string (defanged: [.] = .),verified,IOC.md#On the device
+package,a.a.a.a,second-stage-package,public-intel,IOC.md#Classes and packages
+package,co.fm.ub,second-stage-package,public-intel,IOC.md#Classes and packages
+package,com.asshow.asshow,second-stage-package,public-intel,IOC.md#Classes and packages
+package,com.debby,second-stage-package,public-intel,IOC.md#Classes and packages
+package,com.jar,second-stage-package,public-intel,IOC.md#Classes and packages
+package,com.jar.api.Native,jni-bridge,verified,IOC.md#Classes and packages
+package,com.jar.app.Main,entry-point,verified,IOC.md#Classes and packages
+package,com.jar.coreloader.CoreClassLoader,in-memory-class-loader,verified,IOC.md#Classes and packages
+package,com.liberty.lib,second-stage-package,public-intel,IOC.md#Classes and packages
+package,com.log.sloth,reporting-registration,verified,IOC.md#Classes and packages
+package,com.ohmy,second-stage-package,public-intel,IOC.md#Classes and packages
+package,com.unia.y,second-stage-package,public-intel,IOC.md#Classes and packages
+prop,registerstatus,payload-preference-key,verified,IOC.md#On the device
+prop,slothLogReportStatus,payload-preference-key,verified,IOC.md#On the device
+prop,slothRegisterStatus,payload-preference-key,verified,IOC.md#On the device
+prop,uuid,payload-preference-key,verified,IOC.md#On the device

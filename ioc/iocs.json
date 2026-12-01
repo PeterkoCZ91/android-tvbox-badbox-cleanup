@@ -1,0 +1,287 @@
+{
+  "schema_version": 1,
+  "generated_by": "tools/gen-iocs.py from IOC.md",
+  "note": "Defensive indicators only. A hash match means 'known build', not proof of cleanliness. 'prop' = payload preference key.",
+  "indicators": [
+    {
+      "type": "domain",
+      "value": "adc.flyermobi.com",
+      "role": "c2-domain",
+      "confidence": "public-intel",
+      "source": "IOC.md#Network"
+    },
+    {
+      "type": "domain",
+      "value": "cbphe.com",
+      "role": "c2-domain",
+      "confidence": "verified",
+      "source": "IOC.md#Network"
+    },
+    {
+      "type": "domain",
+      "value": "cbpheback.com",
+      "role": "c2-domain",
+      "confidence": "public-intel",
+      "source": "IOC.md#Network"
+    },
+    {
+      "type": "domain",
+      "value": "dcylog.com",
+      "role": "c2-domain",
+      "confidence": "public-intel",
+      "source": "IOC.md#Network"
+    },
+    {
+      "type": "domain",
+      "value": "flyermobi.com",
+      "role": "c2-domain",
+      "confidence": "public-intel",
+      "source": "IOC.md#Network"
+    },
+    {
+      "type": "domain",
+      "value": "peonyfast.com",
+      "role": "c2-domain",
+      "confidence": "public-intel",
+      "source": "IOC.md#Network"
+    },
+    {
+      "type": "domain",
+      "value": "pro.qazwsxedc.xyz",
+      "role": "c2-domain",
+      "confidence": "public-intel",
+      "source": "IOC.md#Network"
+    },
+    {
+      "type": "domain",
+      "value": "ycxrl.com",
+      "role": "c2-domain",
+      "confidence": "public-intel",
+      "source": "IOC.md#Network"
+    },
+    {
+      "type": "url-path",
+      "value": "/terminal/client/apiInfo",
+      "role": "c2-path",
+      "confidence": "verified",
+      "source": "IOC.md#Network"
+    },
+    {
+      "type": "url-path",
+      "value": "/terminal/client/eventReport",
+      "role": "c2-path",
+      "confidence": "verified",
+      "source": "IOC.md#Network"
+    },
+    {
+      "type": "url-path",
+      "value": "/terminal/client/eventinfo",
+      "role": "c2-path",
+      "confidence": "verified",
+      "source": "IOC.md#Network"
+    },
+    {
+      "type": "url-path",
+      "value": "/terminal/client/plugreport",
+      "role": "c2-path",
+      "confidence": "verified",
+      "source": "IOC.md#Network"
+    },
+    {
+      "type": "url-path",
+      "value": "/terminal/client/register",
+      "role": "c2-path",
+      "confidence": "verified",
+      "source": "IOC.md#Network"
+    },
+    {
+      "type": "sha256",
+      "value": "422a6ec84ea74a33bd1f8ece32b7c3ddd554d82703d8a65045cd5309a9869516",
+      "role": "decrypted-payload",
+      "confidence": "verified",
+      "source": "IOC.md#Hashes"
+    },
+    {
+      "type": "sha256",
+      "value": "61609d67762922a390bf4c5ccc2b5ed43c1980a6777a0152e9a49c5b96d0d623",
+      "role": "tls-cert-fingerprint",
+      "confidence": "verified",
+      "source": "IOC.md#Network"
+    },
+    {
+      "type": "sha256",
+      "value": "b452176e4d8bb42398d5538c7c65ea5fee959e956bd6030e5f838ecdbff1d83d",
+      "role": "neutralised-library",
+      "confidence": "verified",
+      "source": "README.md#7.8"
+    },
+    {
+      "type": "sha256",
+      "value": "bb52d2278dcee4cb5a0ffc096ea5bdb6290a0c427b9760f402ba61c873ed6e21",
+      "role": "infected-library",
+      "confidence": "verified",
+      "source": "IOC.md#Hashes"
+    },
+    {
+      "type": "sha256",
+      "value": "ef0839ec57b2e0fb87bbc7268b7f22157f67fa40c3a067205cbd736d3b9b1d44",
+      "role": "neutralised-library",
+      "confidence": "verified",
+      "source": "IOC.md#Hashes"
+    },
+    {
+      "type": "sha256",
+      "value": "fc60d539907e0e41bcb0ec9ddd3b09e93357f0807c61405d3ff17c0d7d2bd259",
+      "role": "infected-library",
+      "confidence": "verified",
+      "source": "IOC.md#Hashes"
+    },
+    {
+      "type": "file-path",
+      "value": "/data/local/tmp/.uuid",
+      "role": "payload-install-id",
+      "confidence": "verified",
+      "source": "IOC.md#On the device"
+    },
+    {
+      "type": "file-path",
+      "value": "/data/system/Corejava/",
+      "role": "plugin-directory",
+      "confidence": "verified",
+      "source": "IOC.md#On the device"
+    },
+    {
+      "type": "file-path",
+      "value": "/data/system/shared_prefs/open_preference.xml",
+      "role": "payload-state",
+      "confidence": "verified",
+      "source": "IOC.md#On the device"
+    },
+    {
+      "type": "file-path",
+      "value": "/system/lib/libandroid_runtime.so",
+      "role": "infected-library-location",
+      "confidence": "verified",
+      "source": "IOC.md#On the device"
+    },
+    {
+      "type": "file-path",
+      "value": "system@framework@xlogd[.]jar@classes[.]jar",
+      "role": "legacy-drop-path-string (defanged: [.] = .)",
+      "confidence": "verified",
+      "source": "IOC.md#On the device"
+    },
+    {
+      "type": "package",
+      "value": "a.a.a.a",
+      "role": "second-stage-package",
+      "confidence": "public-intel",
+      "source": "IOC.md#Classes and packages"
+    },
+    {
+      "type": "package",
+      "value": "co.fm.ub",
+      "role": "second-stage-package",
+      "confidence": "public-intel",
+      "source": "IOC.md#Classes and packages"
+    },
+    {
+      "type": "package",
+      "value": "com.asshow.asshow",
+      "role": "second-stage-package",
+      "confidence": "public-intel",
+      "source": "IOC.md#Classes and packages"
+    },
+    {
+      "type": "package",
+      "value": "com.debby",
+      "role": "second-stage-package",
+      "confidence": "public-intel",
+      "source": "IOC.md#Classes and packages"
+    },
+    {
+      "type": "package",
+      "value": "com.jar",
+      "role": "second-stage-package",
+      "confidence": "public-intel",
+      "source": "IOC.md#Classes and packages"
+    },
+    {
+      "type": "package",
+      "value": "com.jar.api.Native",
+      "role": "jni-bridge",
+      "confidence": "verified",
+      "source": "IOC.md#Classes and packages"
+    },
+    {
+      "type": "package",
+      "value": "com.jar.app.Main",
+      "role": "entry-point",
+      "confidence": "verified",
+      "source": "IOC.md#Classes and packages"
+    },
+    {
+      "type": "package",
+      "value": "com.jar.coreloader.CoreClassLoader",
+      "role": "in-memory-class-loader",
+      "confidence": "verified",
+      "source": "IOC.md#Classes and packages"
+    },
+    {
+      "type": "package",
+      "value": "com.liberty.lib",
+      "role": "second-stage-package",
+      "confidence": "public-intel",
+      "source": "IOC.md#Classes and packages"
+    },
+    {
+      "type": "package",
+      "value": "com.log.sloth",
+      "role": "reporting-registration",
+      "confidence": "verified",
+      "source": "IOC.md#Classes and packages"
+    },
+    {
+      "type": "package",
+      "value": "com.ohmy",
+      "role": "second-stage-package",
+      "confidence": "public-intel",
+      "source": "IOC.md#Classes and packages"
+    },
+    {
+      "type": "package",
+      "value": "com.unia.y",
+      "role": "second-stage-package",
+      "confidence": "public-intel",
+      "source": "IOC.md#Classes and packages"
+    },
+    {
+      "type": "prop",
+      "value": "registerstatus",
+      "role": "payload-preference-key",
+      "confidence": "verified",
+      "source": "IOC.md#On the device"
+    },
+    {
+      "type": "prop",
+      "value": "slothLogReportStatus",
+      "role": "payload-preference-key",
+      "confidence": "verified",
+      "source": "IOC.md#On the device"
+    },
+    {
+      "type": "prop",
+      "value": "slothRegisterStatus",
+      "role": "payload-preference-key",
+      "confidence": "verified",
+      "source": "IOC.md#On the device"
+    },
+    {
+      "type": "prop",
+      "value": "uuid",
+      "role": "payload-preference-key",
+      "confidence": "verified",
+      "source": "IOC.md#On the device"
+    }
+  ]
+}

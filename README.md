@@ -6,7 +6,10 @@ boxes get infected, how to spot and fingerprint one on your network, how to isol
 without re-infecting your LAN, how to do read-only forensics and reach attribution, and
 how one box (Amlogic S905W2 / AP201) was taken off Android and moved to Debian Linux, and
 how the BADBOX loader hidden in the ROM's `libandroid_runtime.so` was later found and
-neutralised in place, with the bootloader still locked and without reflashing (§7).
+neutralised in place, with the bootloader still locked and without reflashing (§7). A third unit in a
+no-Internet quarantine adds hardening and a hook audit (§8).
+
+**New to this?** Start with [QUICKSTART.md](QUICKSTART.md) (five minutes: is my box infected, and what now?).
 
 **Documentation first.** Every command is a template with placeholders. Nothing here
 scans or touches a device or network for you; the few helper scripts in `tools/` (§7.9)
@@ -766,7 +769,16 @@ partitions first (§7.7).**
 | File | What it does |
 |---|---|
 | [`tools/find_badbox_trigger.py`](tools/find_badbox_trigger.py) | Offline, pure Python 3. Parses the ELF, finds `dexData` (and checks that it decrypts to a DEX), resolves the PLT stubs of `__android_log_buf_read` / `__android_log_buf_write` from `.rel.plt` + `.dynsym`, and finds the `blx` → `blx` pair. Prints the file offset and original bytes; `--write-patched OUT` writes the `00 bf 00 bf` copy and prints `ORIG_SHA` / `PATCH_SHA` for the template. Without `dexData` it reports that the library does not look infected. |
-| [`tools/detect.sh`](tools/detect.sh) | Read-only check over `adb` (root adbd, or `ROOT=su` for `su 0 sh -c`). |
+| [`tools/detect.sh`](tools/detect.sh) | Read-only check over `adb` (root adbd, or `ROOT=su` for `su 0 sh -c`). Prints DEX mappings in zygote / `system_server`, the `libandroid_runtime.so` sha256 against the known builds, `tee` / vendor-hook state and boot-security props, and ends with a one-line verdict plus exit code: `0` NOT DETECTED, `10` NEUTRALISED, `11` LOADER PRESENT, NOT ACTIVE, `12` ACTIVE, `3` UNKNOWN (box not readable). |
+| [`tools/audit-init-hooks.sh`](tools/audit-init-hooks.sh) | Read-only audit over `adb`: init services pointing at missing or writable paths, the `tee` partition contents, AVB `vbmeta` flags, dm-verity, SELinux mode, ADB exposure (§8.3). |
+| [`tools/backup-partitions.sh`](tools/backup-partitions.sh) | Read-only backup of the partitions over `adb` (`-o OUTDIR`, `-x LIST` to skip, `--with-userdata`; `ROOT=su` if adbd is not root). Streams each image with `adb exec-out` and compares the local sha256 with the one computed on the device. The images can hold Wi-Fi passwords and tokens: never share or commit them (§7.7). |
+| [`tools/scan_firmware.py`](tools/scan_firmware.py) | Offline check of a downloaded firmware: a `libandroid_runtime.so`, an unpacked system directory, or a `system.img` / `super.img`. Nothing from the image is executed. Verdict per library: `INFECTED-KNOWN`, `INFECTED-VARIANT` (report it as a new build), `NEUTRALISED`, `NOT DETECTED`. Optional YARA rules via `--yara-rules`. |
+| [`tools/gen-iocs.py`](tools/gen-iocs.py), [`ioc/`](ioc/) | Generates the machine-readable IOC lists `ioc/iocs.json` and `ioc/iocs.csv` from [`IOC.md`](IOC.md) (`--check` fails if the committed files are stale). |
+| [`tools/gen-blocklists.py`](tools/gen-blocklists.py), [`blocklists/`](blocklists/) | Generates the DNS blocklist formats in `blocklists/` from `blocklists/domains.txt` (`--check` as above). |
+| [`tools/find-open-adb.sh`](tools/find-open-adb.sh) | Read-only scan of your own private subnet (CIDR, /16 or smaller, e.g. `192.168.0.0/24`) for hosts listening on TCP 5555. Only if adb connects does it read `ro.product.model` and `ro.debuggable`. Isolate a hit before you connect to it (§2, §3). |
+| [`tools/harden.sh.template`](tools/harden.sh.template) | Optional hardening hook called from `factoryreset.sh`: firewall for 5555 / 5037 (allowed source only) and a restricted `su`. Volatile, idempotent, falls back to the stock `su` on failure (§8.6). |
+| [`tools/decode_badbox_strings.py`](tools/decode_badbox_strings.py) | Offline decoder of the obfuscated strings of the payload DEX (Base64 + XOR, AES for the C2 URLs, the DES and `authcode` layers). Works only on text you already extracted, opens no connection, prints domains defanged unless `--raw`. Modes: `strings <smali-dir>`, `urls`, `selftest`. |
+| [`KNOWN-BUILDS.md`](KNOWN-BUILDS.md), [`rules/`](rules/), [`SECURITY.md`](SECURITY.md) | Not tools. Fingerprints of the verified builds, Suricata (`badbox.rules`) and YARA (`badbox-loader.yar`) rules, and how to report a bug or a new build. |
 | [`tools/test_patch_watchdog.sh`](tools/test_patch_watchdog.sh) | One-shot test on the box: bind mount + zygote restart + watchdog that reboots on failure (`GW=<gateway-ip>` for the ping check). |
 | [`tools/factoryreset.sh.template`](tools/factoryreset.sh.template) | Persistent, self-disabling version for `/mnt/vendor/tee` (fill in `__ORIG_SHA__` / `__PATCH_SHA__`). |
 | [`tests/test_find_badbox_trigger.py`](tests/test_find_badbox_trigger.py) | `python3 -m unittest discover -s tests`. Decoder tests need no binaries; set `BADBOX_LIB_DIR` to a folder holding your copies of the two libraries above to run the end-to-end checks. |
@@ -804,7 +816,316 @@ anyone who reads the vendor init files (`grep -r factoryreset /vendor/etc/init`)
 attackers with root already have easier options, and because owners of these boxes are the ones
 who need to know that a reset does not clean this partition [A].
 
-## 8. Safety and legal note
+### 7.11 What the payload does (static analysis)
+
+Everything above explains how the loader gets in and how to stop it. This subsection
+records what the decrypted `dexData` itself does, from reading its code (jadx + baksmali;
+**nothing was run and no network request was made**). Marks: [V] = read directly in the
+code or decoded with our scripts, [E] = public threat intel, [A] = inference. Names are
+obfuscated (`com.jar.a`, `.b`, `.c`, …); the real class names are in jadx's
+`compiled from:` comments. The decoder is `tools/decode_badbox_strings.py`, and a detection
+rule for the library is `rules/badbox-loader.yar` (see [`IOC.md`](IOC.md), Detection rules).
+
+**Loader: memory only.** [V] On SDK ≥ 26 the native side XORs `dexData` with `0x2f` in place
+in the library's private `.data`, copies it into a `byte[]`, wraps it in a `ByteBuffer`
+and builds a `DexFile` from it (SDK ≥ 29 uses the `ByteBuffer[]` constructor). **Nothing is
+written to disk** on this path, so there is no `.dex`/`.jar` to find in the filesystem.
+Only SDK < 26 drops a temporary file (§7.2). The native class `com.jar.api.Native`
+has two natives: `ooa(String)` reads any file and turns it into a `ClassLoader` (used for
+downloaded plugins, no `dex2oat`), and `oob(int)`, which returns `true` unconditionally.
+The native side has no time, network or file-existence checks, only the main-thread and
+state-machine conditions from §7.2.
+
+**`Main` and `SysThread` in `system_server`.** [V] `com.jar.app.Main.main()` runs in every
+forked process. Without a Looper it reads `/proc/<pid>/cmdline` and re-runs itself after
+1 s if the process is `zygote`, `zygote64` or `system_server`. With a Looper it waits 10 s,
+and only in `system_server` starts the daemon thread `SysThread`. In every other process it
+starts a client loop that tries every 2 s to attach to the `PlugManager` binder. `SysThread`
+waits for the `activity` service, for `ActivityManagerService.mSystemReady`, and for the
+HOME launcher to appear in `getRunningAppProcesses`, so nothing starts until the box's UI is
+up. Only then does it register its services and start the cloud logic.
+
+**`PlugManager` binder.** [V] `com.jar.app.d` (`IPlugManager.Stub`) is registered with
+`ServiceManager` as `PlugManager`, with a sticky-broadcast fallback (action
+`com.action.superlog`, extra `SuperLogClient`). Next to it come `PServiceM` (a private service
+registry, `SManager`, action `com.action.SManager`), `BaseInfo` (IMEI, IMSI, UUID, channel ID
+for plugins) and `PermissionsM` (grant/revoke runtime permissions). Both broadcast actions are
+added to `PackageManagerService.mProtectedBroadcasts` so only `system` may send them, and
+are removed again after use. A client in any process calls `a(IPlugCallBack)` to attach.
+The one callback method is `(dexPath, mainClass, key)`: "load this DEX and call its static
+`main()`".
+
+**Interventions in the system.** [V code]
+- **AMS process-table hook.** The `SparseArray` that holds every process (`mPidsSelfLocked`
+  on SDK < 29, `ActivityManagerService$PidMap.mPidMap` on SDK ≥ 29) is replaced via
+  `sun.misc.Unsafe` with a subclass whose `put()` calls back with each new PID and
+  `ProcessRecord`. The payload sees every process that starts.
+- **Permissions.** `PermissionsM` / `com.jar.e.k` write into `PackageManagerService` internals
+  (`mSettings`, `mPermissions`, `grantedPermissions`, `getPermissionsState`,
+  `writeRuntimePermissionsForUserLPr`): any permission to any package, no dialog. Which
+  permission and to whom is up to the plugin [A].
+- **`setenforce 0`.** When a plugin targets the process `zygote`, `Runtime.exec("setenforce 0")`
+  runs, then a `LocalSocket("zygote")` connection writes the string `PID` (what zygote does
+  with it is in native code we did not trace [A]). Whether SELinux really goes permissive
+  depends on the privileges of the process and on the SELinux policy; we did not observe it.
+- **`chcon`.** Before a plugin is handed over, `chcon u:object_r:apk_data_file:s0 <path>` is
+  run on the plugin and its directory so that foreign processes may load it.
+- **Hidden-API bypass** (`VMRuntime.setHiddenApiExemptions`, on SDK ≥ 30 via an `Unsafe`
+  trick) and a `CoreClassLoader` that delegates to the `system_server` loaders, so plugins
+  see framework classes.
+
+**Data collected.** [V code, values A] A random UUID (kept in `/data/local/tmp/.uuid` and in
+the prefs), IMEI (`getDeviceId`, fallback `android_id` depending on channel), IMSI, Android
+ID, MAC (`eth0`/`wlan0`, also via `cat /sys/class/net/wlan0/address` and `busybox ifconfig`),
+IP and Wi-Fi state, `Build.MODEL/BRAND/MANUFACTURER`, `SDK_INT`, the HOME launcher package,
+`vcode`, `channel`. It does **not** enumerate installed apps: only the launcher, the existence
+of a package named by the server (`getPackageInfo(pname)`), the running-process list and the
+`processName` of every new process. Events and crashes (codes `CR`, `LV`, `TM`, `DA`, `MS`,
+and four counters) are buffered in `/data/system/Corejava/…/e.l` and sent as `&log=`.
+
+**C2 protocol.** [V strings and cipher, A for response handling]
+- **Endpoint:** plain `http://cbphe[.]com/terminal/client/<endpoint>`, port 80, no TLS. The
+  URLs are stored AES-encrypted in `com.jar.c.c`. Endpoints: `register`, `eventinfo`,
+  `eventReport`, `apiInfo` and `plugreport` (defined, but nothing in this DEX calls it).
+  `register` asks the server to enrol the device (`registerstatus` `400` = done),
+  `eventinfo` asks for the logging policy, `eventReport` uploads events and log, `apiInfo`
+  fetches the strategy and the plugin list.
+- **Request:** HTTP POST, `Content-Type: text/xml`, 30 s timeout, **no `User-Agent`** (the
+  Java default), and custom headers `vcode: 1`, `channel: T10201`, `launchername`, `imei`,
+  `brand`, `manufacturer`, `model`, `sdk`, `uuid`, `androidId`. The body is
+  `data=<URL-encoded Base64(DES-CBC(JSON))>`, the JSON repeating the same device fields. [A: the
+  exact header order and whether `application/x-www-form-urlencoded` overrides `text/xml`]
+- **Four encryption layers:** (A) strings: Base64 then XOR with `sijifniwu9nwnfl`;
+  (B) C2 URLs: layer A, then Base64 and AES-128/ECB with a key stored in `com.jar.b.a`;
+  (C) request body: DES/CBC with key = IV = 8 bytes, hard-coded in the DEX;
+  (D) server response: Discuz-style `authcode` (RC4), key `T10201`, which is the channel
+  ID. We decoded A, B and C and round-tripped C; D is implemented in the decoder from the
+  code but was never checked against a real response [A]. The keys are in
+  `tools/decode_badbox_strings.py`; they are not secrets, they ship inside every infected ROM.
+- **Response:** JSON with `errno`, `strategy` (`debug`, `nexturl`, `nexttime`) and a `list`
+  of `{id, vc, status, md5, url, pname, vc_switch}`. `strategy.nexturl` is stored (AES) in the
+  prefs, but this DEX never reads it back [V], so a replacement C2 address is for something
+  else to use [A].
+- **Cadence** (constants in `com.jar.app.e`): first task 30 s after start, plugin list every
+  30 min, event report every 10 min, a check every 90 s, and a retry on every
+  `CONNECTIVITY_CHANGE`. The observed ~30 min period (§7.2) matches the first. [A: which
+  constant drives which request]
+- **HTTPS branch:** an embedded self-signed RSA-1024 certificate (`CN=saee`, `ST=singapore`,
+  valid 2020-12-12 to 2030-12-10) is pinned in one mode; in the other the client trusts every
+  certificate and hostname. None of the URLs in this DEX uses HTTPS, so the branch matters
+  only for addresses sent by the server [A].
+
+**Plugin life cycle.** [V code, plugin contents not seen]
+1. The server's `list` names a plugin (`id`, `md5`, `url`, optional `pname`).
+2. The DEX downloads `url` by HTTP GET, computes the **MD5** and deletes the file if it differs
+   (an integrity check, not authentication: the list comes over plain HTTP).
+3. The file is decoded with a custom **XOR + rotation** (key: 8 characters derived from the
+   folder name), unpacked as a **ZIP** with a password assembled from three obfuscated parts, and
+   placed under `/data/system/Corejava/` (extensions `.dex`, `.json`, `.make`, `.png`,
+   `.temp`; the `.png`/`.make` ones look like camouflage [A]).
+4. A JSON `{"task":[{"pname","main","targetProc":[…]}]}` becomes a `PluginConfig`: **the server
+   decides in which processes, `zygote` included, which plugin runs.** A non-empty `pname`
+   makes the plugin run only if that package is installed.
+5. `PlugManager` relabels the file (`chcon`), then calls `IPlugCallBack.a(dexPath, main, key)`
+   in the target process, which loads it with `Native.ooa()` (SDK ≥ 26) or `DexClassLoader`
+   and calls `main()`. A shell helper (`Runtime.exec`) is available to plugins [A].
+
+**What is *not* in this DEX.** [V, negative grep] No listening socket or `ServerSocket` (the only
+`LocalSocket` is the zygote one), no proxy service (`java.net.Proxy` appears only as an outbound
+WAP fallback), no APK installation, no `startService`/`am start`, no clicks or UI automation
+(`MotionEvent`, `Instrumentation`, `AccessibilityService`, `WebView`), no ad SDK, no
+`Settings.*` writes, and no emulator, debugger, root or Frida checks. The residential proxy,
+ad fraud and click fraud that the public BADBOX reports describe must therefore be done by the
+**downloaded plugins**, which we have not seen [A, inferred from the architecture; §7.2 and
+the HUMAN / Trend Micro reports in [E]]. Persistence is also not in this DEX: it has no boot
+receiver or alarm. Survival across reboots comes from the library trigger (§7.2).
+
+**Why the §7 fix is enough.** [V static, §7.6 verified on the devices] The payload has exactly
+one way in: the injected `blx` in `println_native`. With it replaced by `nop nop`,
+`__android_log_buf_read` is never called, so nothing decrypts `dexData`, no `DexFile` or
+`CoreClassLoader` exists, `Main.main()` runs nowhere, and `SysThread`, `PlugManager`, the
+hooks, `setenforce 0` and the C2 requests never start. Plugins have no way to start either,
+because only this DEX loads them [A]. The encrypted payload **stays in the library**: the
+`dexData` export and the `__android_log_buf_read` code are still there, and so is the
+detection rule for them (`rules/badbox-loader.yar`). That is expected; it is dead data. Files
+from earlier runs (`/data/system/Corejava/`, `open_preference.xml`, `/data/local/tmp/.uuid`)
+stay until you remove them (§4.3).
+
+**Limits.**
+- **One build.** This is one DEX (169 364 B, SHA-256 in §7.8), identical in both verified
+  builds. Other BADBOX builds may differ in channel, keys, domains and code.
+- **Plugins unseen.** We have no plugin sample and made no network request (nothing was run), so
+  "what the plugins do" is [E] / [A], and the server may serve different code to different
+  devices or at different times.
+- **Native part only read.** The `Native.oob` role and what zygote does with `PID` are not
+  traced; the layer-D response decoding and the claim that `setenforce 0` takes effect were
+  never confirmed on a running system.
+- **Not a verdict on the ROM.** Other backdoors in the same firmware are listed in §7.7.
+
+## 8. Case study: a third unit in a no-Internet quarantine (hardening, audit)
+
+A third A95X F3 Air II, same ROM build as the second unit (`userdebug/test-keys`, `eng.lsh.20240307`,
+Android 11, SELinux permissive from the bootloader cmdline) [V]. It sits in a quarantine Wi-Fi with **no
+Internet at all** (outbound TCP is dropped without a RST). The §7 neutraliser was already in place; this
+chapter records what else was done and found. Every change is reversible, and the exact undo command was
+logged next to it.
+
+### 8.1 Cheap, reversible hardening [V]
+
+| Change | Undo |
+|---|---|
+| `pm disable-user --user 0` for factory/test leftovers that nobody needs: `com.droidlogic.appinstall`, `com.DeviceTest`, `com.cyx.colorledsetting`, `com.droidlogic.mediacenter`, `com.droidlogic.miracast`, `com.android.dynsystem`, `com.droidlogic.exoplayer2.demo`, `com.android.camera2` | `pm enable <pkg>` |
+| `settings put secure install_non_market_apps 0` | set back to `1` |
+| `appops set <pkg> REQUEST_INSTALL_PACKAGES deny` for every installed browser/player (preventive: none of them declares it) | `appops reset <pkg>` |
+| `settings put global private_dns_mode off` (nothing may resolve outside the router) | `settings delete global private_dns_mode` |
+
+What was left alone on purpose: Play/GMS, WebView, PackageInstaller, the keyboard and the `com.droidlogic`
+system services (HDMI-CEC lives there). Disabling them breaks the box without closing a hole. All of these
+settings, and the §7 patch, were still in place after two reboots [V].
+
+### 8.2 A locked bootloader does not mean a verified system [V]
+
+The bootloader reports `ro.boot.flash.locked=1` and `verifiedbootstate=green`. Reading the partitions says
+otherwise:
+
+- `vbmeta_a` carries AVB flags `0x00000002` (`VERIFICATION_DISABLED`): the flags are the big-endian `uint32`
+  at offset 120 of the header (`dd if=/dev/block/by-name/vbmeta_a bs=1 skip=120 count=4 | od -An -tx1`).
+  `vbmeta_system_a` has `0`.
+- No dm-verity mount exists (`grep -c verity /proc/mounts` is `0`); `dm-linear` only.
+- The ROM is signed with test keys, `su` is setuid root, and SELinux is permissive from the cmdline.
+
+So "locked / green" only says the bootloader is locked. Anything that can write a partition survives a
+reboot, and the `mmcblk0boot*` bootloader partitions had `force_ro=0` [V]. This is why §7.10 matters, and why
+the cleanup keeps its change inside the one small `tee` partition that is already a writable root hook.
+
+### 8.3 Auditing for hooks: `tools/audit-init-hooks.sh`
+
+The vendor hook behind §7.5 is a *dangling* root service: init is told to run a file that does not exist on
+the image, on a partition anyone with root can write to. Is it the only one on this ROM? A read-only audit
+(`tools/audit-init-hooks.sh`, §7.9) walks every `service` line in every `*.rc`:
+
+- **One** service points at a writable partition: `factoryreset -> /mnt/vendor/tee/factoryreset.sh` [V].
+- The other missing binaries (`boringssl_self_test*`, `hdcp_tx22`, `pppoe_wrapper`, recovery `remotecfg*`)
+  are unused features, and sit on read-only images. `adbd` only looks missing because Android 11 ships it in
+  an APEX. `vendor_flash_recovery -> /vendor/bin/install-recovery.sh` is also dangling but on the read-only
+  vendor image; it matters only to someone who can rewrite `super`, which root can [A].
+- The `tee` partition holds exactly the cleanup (`factoryreset.sh`, `lar.so`, `patch.log`), and `mountinfo`
+  shows `lar.so` bind-mounted over `/system/lib/libandroid_runtime.so` from `/dev/block/tee`. Run the audit
+  after any OTA or reset: a new file here, or a changed `sha256` of those two, is the thing to notice.
+- `/mnt/vendor/param` holds only `logo/` and `pq/` here, and `factory` is empty. The second-build entry in
+  `init.ap201.rc` (§7.5) does not exist on this image [V].
+
+### 8.4 Network surface of the quarantined box [V]
+
+Read from the box itself (`/proc/net`, `logcat`, `dumpsys`), nothing scanned from outside:
+
+- The only listening TCP port is **5555** (`adbd`, no authentication, `su` gives root). UDP: mDNS 5353
+  (`mdnsd`, no registered services) and DHCP. No SSDP/UPnP, DLNA, HTTP or cast receiver runs.
+- Outbound attempts are Google endpoints on TCP/443 only (Play and GMS); the quarantine drops them. DNS goes
+  only to the router. No hardcoded domain or IP in `build.prop` or `hosts`.
+- Bluetooth is on and nothing is paired. Turn it off if you do not use it.
+
+The one real hole is therefore ADB on 5555. It is the delivery path reported for the Kimwolf botnet on
+Android TV boxes ([E] Krebs 2026-01-02, XLab 2025-12-17). Quarantine isolation already keeps other clients
+away, but the box still hands out root to the rest of the LAN. Once you have finished working on the box:
+`adb shell settings put global adb_enabled 0`; it turns it off for USB and TCP and survives reboot. It can only be turned
+back on from the box's own Developer options, with the remote [A: not tested on this unit; the same build
+behaved this way on the unit where it was tested].
+
+### 8.5 What is still open
+
+- ADB on 5555 (§8.4) until you turn it off. ROM-level fixes (`service.adb.tcp.port` is hardwired in the
+  read-only `/vendor/build.prop`, and `setprop` is reset at boot) are out of reach without rewriting the vendor image.
+- Vendor leftovers remain on the read-only image. `Yoostore_2.0.apk` sits in `/system/pre_app` and
+  `DeviceTest_CYX` (system UID) in `/system/priv-app` [V]. The store, the Abup/Adups FOTA client and the two
+  OTA updaters are only *uninstalled for user 0* (`pm list packages -u` still lists them), so they are
+  disabled state, not deleted. A factory reset may bring them back [A]. Re-run the checks in §8.1 and `tools/detect.sh`
+  after every reset, and keep their hosts blocked at the quarantine edge (`IOC.md`).
+- The box can still be written at the partition level by anything with root, `vbmeta` verification is off,
+  and the bootloader partitions are writable (§8.2). Treat the box as untrusted: keep it in quarantine, and
+  use it only for what you would not mind losing [A].
+- Not checked: whether eFUSE secure boot is enabled on the S4 was not checked, so it is not known whether
+  replacing the bootloader would brick the box ([E] one reported brick, `SOURCES.md`).
+
+### 8.6 A second unit on a different firmware build: what carried over and what did not
+
+Another A95X F3 Air II of the same ROM family, but on **another firmware build** than the unit in §8.1 to
+§8.5 (call it the second unit, build 1). It is managed from one host `<mgmt-host-ip>` on a normal LAN, box at
+`<box-ip>`. All steps were logged with their undo command.
+
+**The neutralisation does not carry over between builds [V].** Its `libandroid_runtime.so` has SHA-256
+`fc60d539907e0e41bcb0ec9ddd3b09e93357f0807c61405d3ff17c0d7d2bd259`, the injected call sits at
+`0x67ed4` (`9f f0 2c ed`), and the patched copy (`00 bf 00 bf`) has SHA-256
+`ef0839ec57b2e0fb87bbc7268b7f22157f67fa40c3a067205cbd736d3b9b1d44`. The principle is exactly §7 (bind mount over the
+library, zygote restart, persistence through the `tee` hook of §7.5). But the offset, the original bytes and
+both hashes are **per build**: `ORIG_SHA` / `PATCH_SHA` in `factoryreset.sh` from another build make the script a no-op by
+design (§7.5), and an offset taken from another build would patch the wrong instruction. Run
+`tools/find_badbox_trigger.py` on the library of each unit [V]. Result after a cold boot: 0 DEX mappings in
+zygote and `system_server`, `patch.log` OK [V].
+
+**Findings that the §8 unit did not show:**
+
+1. **`su` has no UID check [V].** From an app UID (a TV-provider app, uid 10059) `su 0 id` returned
+   `uid=0(root)`. Any installed app can become root.
+2. **`chmod` on `su` inside `/system` is impossible [V].** `mount -o remount,rw /` fails with
+   `unsupported optional features (4000)`, the ext4 `shared_blocks` feature. Do not look for a way around it; the `su` bit has to be handled by a mount, not by `chmod`.
+3. **A second `adbd` listens on 5037 [V]**, found with `nmap -p-` from the management host (only 5037 and 5555
+   open; UDP top 50 nothing). It is not a usable transport (`adb connect <box-ip>:5037` ends `offline`, `nc` gets
+   `FAIL0006closed`) [V], but it is a listener outside any firewall rule written only for 5555. Whether it can
+   ever be used by a different client is not known [A].
+
+**What was done instead [V]: `tools/harden.sh.template`.** Two volatile measures, started from the `tee` hook
+(`factoryreset.sh`, §7.5) at every boot:
+
+- **ADB firewall.** In `iptables` `INPUT`: `-p tcp --dport 5555 ! -i lo ! -s <allowed> -j DROP`, the same for
+  5037, and a plain DROP of both ports in `ip6tables`. The rules are checked with `-C` before `-I`, so repeated
+  runs do not stack them.
+  **A zygote restart deletes these rules on this build [V]**, so the hook
+  has to run at the start of `factoryreset.sh` **and again after the zygote restart**, not only once per boot.
+  Falsification test: the same rule shape was first tried on an unused test port (5556) and the connection was
+  dropped [V], because a listing of `iptables -S` alone is also green for a rule that matches nothing.
+- **Restricted `su`.** The script copies `su` to tmpfs (`/dev/su.r`, `4750 root:shell`), `mount -o bind` over
+  `/system/xbin/su`, then `mount -o remount,bind,suid`. The remount is needed because the `tee` partition is
+  `nosuid`, and a copy on `tee` could not keep the setuid bit (hence the tmpfs copy) [A]. The script then
+  **checks** that uid 2000 (shell) still gets root, and **returns to the stock `su`** (`umount`) if the check or any step
+  fails. Verified: shell to root works; an app UID gets `can't execute: Permission denied` [V]. After reboot the
+  log reads `su restricted OK`, firewall on 5555 and 5037, `patch.log` OK, 0 DEX in zygote [V].
+
+Limits [A]: this is mitigation, not a fix. Root still works for `adb shell` from the allowed host; anything that
+already runs as root, or a LAN attacker spoofing `<mgmt-host-ip>` on the same L2 segment, is not stopped by a
+source-address rule. The bind-mounted `su` is a mount, so it is gone if `factoryreset.sh` is not run. Keep the
+template short and readable, as §7.10 says, and re-check the sha256 of every file on `tee` when you audit.
+
+### 8.7 Remaining attack surface after hardening
+
+What is left once §8.1 to §8.6 are done, from a static analysis of the firmware and the vendor APKs (nothing
+was run against the box for this list). Levels as everywhere: [V] verified, [A] assumption.
+
+- **Bluetooth is on [V]; it is the only entry outside the IP network.** A stack bug in the Bluetooth
+  component needs only radio range, not a route to the box, so quarantine and firewall rules do not touch it. If
+  no controller is paired, switch it off: `svc bluetooth disable` and `settings put global bluetooth_on 0`.
+  Do not do this if a Bluetooth remote is paired, or you lose the remote. Whether a given Bluetooth CVE applies to this build was not tested [A].
+- **Mali GPU driver `mali_kbase` DDK r25p0 (Bifrost) is not patched [A].** Mali kernel drivers have a long record of
+  local privilege-escalation bugs, so an app that already runs on the box has a realistic way to escalate. The
+  driver version is from the box; that it is missing the relevant fixes is inferred from the age of the build, not tested [A].
+- **Kernel 5.4.125 without `nf_tables` and `user_ns` in its config [A, judgement from `config.gz`].** That removes the
+  `nf_tables` family of local bugs and the user-namespace path to `CAP_NET_ADMIN`, which most of them need. It is a reading of the
+  config, not an exploit test, and the vendor may have backported or removed other code that I did not check [A].
+- **Three vendor components stay on the read-only image and are worth disabling for user 0:**
+
+| Package | Why | Command |
+|---|---|---|
+| `com.abupdate.fota_demo_iot` | OTA client with system UID. The package is verified only by MD5 and a signature made with the public AOSP test key, so whoever controls the vendor backend (or can deliver a package) can write the system [A on exploitability; V on the verification code]. | `pm disable-user --user 0 com.abupdate.fota_demo_iot` |
+| `com.tvbox.yoostore` | App store over plain HTTP; the hash of the downloaded APK is never checked (the field exists, no code reads it). A man in the middle can offer any APK; the user still has to confirm the install. | `pm disable-user --user 0 com.tvbox.yoostore` |
+| `com.DeviceTest` | Factory test app, system UID, exported receiver: any local app can trigger a reboot loop or wipe the data of another app (local DoS). | `pm disable-user --user 0 com.DeviceTest`, **only after the check below** |
+
+  The box gets no vendor OTA after this, which is intended. **Before `com.DeviceTest`:** it also sets the
+  provisioning flags at every boot. Read `adb shell settings get secure tv_user_setup_complete` and
+  `adb shell settings get global device_provisioned`; both must print `1`, otherwise leave it enabled (the setup
+  wizard could come back). It also stops DeviceTest granting extra permissions to the store and a few other
+  vendor apps at boot. After a system update or a factory reset re-check that all three are still disabled (§8.5).
+
+## 9. Safety and legal note
 
 Only touch devices and networks **you own**. Everything here assumes your own LAN, your
 own router, and your own box.
