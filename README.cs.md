@@ -159,6 +159,25 @@ aby se zmenšil povrch. V tomto incidentu router dřív přijímal správu z WAN
 heslem — přímá cesta k převzetí — takže po uzavření edge **změňte všechny účty routeru
 s plnými právy**. [V]
 
+### 3.2a Čtení DNS logu tak, abyste se nespletli
+
+DNS karantény logujte přes `/system logging add topics=dns action=<vaše-syslog-akce>` (jen topic `dns`,
+`dns,packet` je hodně hlučný). Dva druhy řádků vypadají podobně a znamenají něco jiného:
+
+- `dns query from <ip-boxu>: #N example.com. A` — **zeptal se box**. Počítejte jen tyto.
+- `local query: #N example.com. A` — **zeptal se router**, bez adresy klienta. RouterOS to dělá pravidelně
+  pro každý FQDN záznam v address-listu. C2 blocklist typu `botnet-c2` tedy nutí router překládat právě ty
+  C2 domény, které jste do něj dali, a vytváří pro ně dynamické záznamy. Při naivním čtení pak log vypadá,
+  jako by box volal C2. Nevolá.
+
+Než vyvodíte závěr, ověřte, který případ máte: hledejte řádek `got query from <ip-boxu>` /
+`query from <ip-boxu>` těsně nad dotazem. `tools/dns-quarantine-logger.py` ze syslog proudu nechá jen
+dotazy boxu a hlásí C2 doménu (viz komentáře ve skriptu).
+
+Jednu doménu sinkholujte přes `/ip dns static add name=<doména> type=NXDOMAIN`. RouterOS odmítá
+`address=0.0.0.0` (`IPv4 address expected`). Statický záznam také zastaví překlad jména pro address-list,
+takže skutečné IP už tím blokované nejsou.
+
 ### 3.3 Chyba, kterou si stojí za to zapamatovat
 
 > **Zapnutí sdíleného rádia vrátí domácí SSID a nakažení klienti se automaticky

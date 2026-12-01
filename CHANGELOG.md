@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12 (later) — Reading router DNS logs
+- New §3.2a (EN/CS): a router that resolves the FQDN entries of a C2 address-list produces
+  `local query` lines that look like the quarantined box calling C2. Count only lines naming the
+  client. Also: `type=NXDOMAIN` for a single-domain sinkhole (`address=0.0.0.0` is rejected).
+- `tools/dns-quarantine-logger.py` (+ `tests/test_dns_quarantine_logger.py`): syslog listener that keeps
+  only the quarantined box's DNS queries and alerts on listed C2 domains.
+
 ## 2026-12 — Payload analysis
 - New §7.11 (EN/CS): static analysis of the decrypted `dexData` payload. In-memory loader, `Main` /
   `SysThread` in `system_server`, the `PlugManager` binder, system interventions (AMS hook, permission

@@ -158,6 +158,25 @@ the attack surface. In this incident the router previously accepted management f
 WAN with a weak password — a direct takeover path — so **rotate every full-privilege
 router account** once the edge is closed. [V]
 
+### 3.2a Reading the DNS log without fooling yourself
+
+Log the DNS of the quarantine with `/system logging add topics=dns action=<your-syslog-action>`
+(topic `dns` only; `dns,packet` is very noisy). Two kinds of lines look alike and mean different things:
+
+- `dns query from <box-ip>: #N example.com. A` — **the box asked**. Count only these.
+- `local query: #N example.com. A` — **the router asked**, with no client address. RouterOS does this
+  periodically for every FQDN entry in an address-list, so a C2 blocklist such as `botnet-c2` makes the
+  router look up the very C2 domains you listed and produces dynamic address entries for them. Read
+  naively, the log then seems to show the box calling C2. It does not.
+
+Check which one you have before drawing a conclusion: look for the `got query from <box-ip>` /
+`query from <box-ip>` line right above the lookup. `tools/dns-quarantine-logger.py` keeps only the
+box's lookups from the syslog stream and alerts on a C2 domain (see the comments in the script).
+
+To sinkhole a single domain, use `/ip dns static add name=<domain> type=NXDOMAIN`. RouterOS rejects
+`address=0.0.0.0` (`IPv4 address expected`). Note that a static entry also makes the router stop
+resolving that name for the address-list, so the real IPs are no longer blocked by it.
+
 ### 3.3 The mistake worth internalizing
 
 > **Re-enabling a shared radio brings the home SSID back, and infected clients auto-rejoin.** [V]
